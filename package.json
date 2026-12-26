@@ -1,0 +1,14 @@
+{
+  "name": "pokemon-trainer-gruppe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js"
+  },
+  "dependencies": {
+    "@upstash/redis": "^1.34.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
