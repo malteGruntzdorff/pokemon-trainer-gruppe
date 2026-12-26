@@ -483,7 +483,8 @@ function openModal(cardId) {
   state.modalCard = cardId;
   renderModal();
   const m = $('#modal');
-  if (!m.open) m.showModal();
+  // Fokus vorher lösen, sonst springt er beim Schließen auf die Karte zurück (Rahmen)
+  if (!m.open) { document.activeElement?.blur(); m.showModal(); }
 }
 function renderModal() {
   const c = state.byId.get(state.modalCard);
@@ -530,7 +531,13 @@ function renderModal() {
   }
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.target.close(); });
-$('#modal').addEventListener('close', () => (state.modalCard = null));
+$('#modal').addEventListener('close', () => {
+  state.modalCard = null;
+  // Fokus-Rahmen auf der zuvor angetippten Karte entfernen
+  const blur = () => document.activeElement?.closest?.('.card, .list-row') && document.activeElement.blur();
+  blur();
+  setTimeout(blur, 0);
+});
 
 // ---------- Nach Änderungen gezielt aktualisieren ----------
 function refreshCard(cardId) {
