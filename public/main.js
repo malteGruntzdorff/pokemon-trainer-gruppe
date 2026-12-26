@@ -20,9 +20,10 @@ PEOPLE.forEach((p) => (state.cond[p.id] = {}));
 
 // Zustände wie auf Cardmarket; Faktor = grobe Schätzung relativ zum Trendpreis
 const CONDITIONS = [
-  { id: 'MT', label: 'Mint', f: 1.3 },
-  { id: 'NM', label: 'Near Mint', f: 1.0 },
-  { id: 'EX', label: 'Excellent', f: 0.8 },
+  // Faktoren aus einer Stichprobe deutscher Angebote auf Cardmarket (Dez. 2026, 9 Base-Set-Karten)
+  { id: 'MT', label: 'Mint', f: 1.4 },
+  { id: 'NM', label: 'Near Mint', f: 1.15 },
+  { id: 'EX', label: 'Excellent', f: 0.85 },
   { id: 'GD', label: 'Good', f: 0.6 },
   { id: 'LP', label: 'Light Played', f: 0.45 },
   { id: 'PL', label: 'Played', f: 0.3 },
@@ -63,7 +64,7 @@ function personValue(personId) {
   }
   return { total, unset };
 }
-const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis über alle Sprachen und Zustände. „ab“ = günstigstes Angebot. Der Wert nach Zustand ist eine Schätzung (z. B. Good ≈ 60 % vom Trend); Karten ohne Zustandsangabe zählen als Good.';
+const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis über alle Sprachen und Zustände. „ab“ = günstigstes Angebot. Der Wert nach Zustand ist eine Schätzung (z. B. Good ≈ 60 %, Near Mint ≈ 115 % vom Trend, abgeleitet aus deutschen Angeboten); Karten ohne Zustandsangabe zählen als Good.';
 // Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
 function shownPrice(cardId, personId) {
   const t = trendOf(cardId);
