@@ -306,8 +306,13 @@ function renderPerson(person, keepOpen = false) {
     const tile = e.target.closest('.card');
     if (!tile) return;
     const id = tile.dataset.card;
-    if (e.target.closest('.info, .meta')) return openModal(id);
-    setOwned(person.id, id, !state.owned[person.id].has(id));
+    // Haken unten rechts = abhaken, Rest der Karte = Details
+    if (e.target.closest('.check')) return setOwned(person.id, id, !state.owned[person.id].has(id));
+    openModal(id);
+  };
+  $('#grid').onkeydown = (e) => {
+    const tile = e.target.closest('.card');
+    if (tile && e.target === tile && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openModal(tile.dataset.card); }
   };
 
   updateBadge();
@@ -352,8 +357,7 @@ function tileHtml(c, personId) {
   return `
     <div class="img">
       <img src="${c.img}" alt="${esc(c.nameDe)}" loading="lazy" decoding="async" width="245" height="342" />
-      <span class="tick">${mine ? '✓' : ''}</span>
-      <span class="info" role="button" aria-label="Details zu ${esc(c.nameDe)}">i</span>
+      <button class="check" aria-pressed="${mine}" aria-label="${esc(c.nameDe)} ${mine ? 'entfernen' : 'abhaken'}"><span>✓</span></button>
     </div>
     <div class="meta">
       <span class="name">${esc(c.nameDe)}</span>
@@ -380,7 +384,7 @@ function renderGrid() {
       lastSet = c.set;
     }
     const mine = state.owned[person.id].has(c.id);
-    html += `<button class="card ${mine ? 'owned' : ''}" data-card="${c.id}" style="--c:${pColor(person.id)}" aria-pressed="${mine}">${tileHtml(c, person.id)}</button>`;
+    html += `<div class="card ${mine ? 'owned' : ''}" data-card="${c.id}" style="--c:${pColor(person.id)}" role="button" tabindex="0" aria-label="Details zu ${esc(c.nameDe)}">${tileHtml(c, person.id)}</div>`;
   }
   $('#grid').innerHTML = html;
 }
@@ -486,6 +490,7 @@ function renderModal() {
   if (!c) return;
   const s = state.sets.find((x) => x.id === c.set);
   $('#modal').innerHTML = `
+    <button class="modal-x" id="modal-x" aria-label="Schließen">✕</button>
     <div class="modal-body">
       <img src="${c.imgL}" alt="${esc(c.nameDe)}" />
       <div>
@@ -517,6 +522,7 @@ function renderModal() {
       <button class="close" id="close">Schließen</button>
     </div>`;
   $('#close').onclick = () => $('#modal').close();
+  $('#modal-x').onclick = () => $('#modal').close();
   const own = $('#own-toggle');
   if (own && current) {
     const me = current.person.id;
@@ -534,8 +540,9 @@ function refreshCard(cardId) {
     if (tile) {
       const mine = state.owned[current.person.id].has(cardId);
       tile.classList.toggle('owned', mine);
-      tile.setAttribute('aria-pressed', mine);
-      $('.tick', tile).textContent = mine ? '✓' : '';
+      const chk = $('.check', tile);
+      chk.setAttribute('aria-pressed', mine);
+      chk.setAttribute('aria-label', `${c.nameDe} ${mine ? 'entfernen' : 'abhaken'}`);
       tile.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('has', state.owned[PEOPLE[i].id].has(cardId)));
     }
     renderHero();
