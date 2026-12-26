@@ -1,18 +1,27 @@
-// Kartenerkennung per Foto: Claude ordnet das Bild einer unserer 228 Karten zu.
-import Anthropic from '@anthropic-ai/sdk';
-import { z } from 'zod';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+// Kartenerkennung per Foto mit Google Gemini (kostenlose Stufe).
+// Kostenschutz: Der API-Schlüssel gehört zu einem Projekt OHNE Abrechnungskonto.
+// Ist das Gratis-Kontingent aufgebraucht, antwortet Google mit einem Fehler statt Kosten
+// zu erzeugen – dann meldet diese Function { fallback: true } und das Handy erkennt die
+// Karte selbst (public/match.js).
+import { GoogleGenAI, ApiError } from '@google/genai';
 import { CARD_IDS, CARD_LINES } from '../lib/card-list.js';
 import { rateLimit } from '../lib/store.js';
 
 const MAX_IMAGE_BYTES = 3_000_000; // Base64-Länge; das Frontend verkleinert vorher auf ~1280 px
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+// Erst das konfigurierte/stabile Modell, dann der „latest“-Alias als Ausweichmodell
+const MODELS = [process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-flash-latest'];
 
-const ScanResult = z.object({
-  cardId: z.enum([...CARD_IDS, 'none']),
-  confidence: z.enum(['high', 'medium', 'low']),
-  seen: z.string(), // kurz: was auf dem Foto zu erkennen ist (Name, Nummer, Sprache)
-});
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    cardId: { type: 'string', enum: [...CARD_IDS, 'none'] },
+    confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+    seen: { type: 'string', description: 'Ein kurzer deutscher Satz: was auf der Karte zu lesen ist.' },
+  },
+  required: ['cardId', 'confidence', 'seen'],
+  additionalProperties: false,
+};
 
 const SYSTEM = `You identify Pokémon trading cards from phone photos for a collection tracker.
 The collection covers exactly these 228 cards from the first three English sets (id | set number | English name | German name | rarity | type):
@@ -23,19 +32,17 @@ Rules:
 - Answer with the id of the card in the photo. Prints in other languages (e.g. German) and other editions (1st Edition, Shadowless, Unlimited) of the same card map to the same id.
 - The set number in the bottom right corner (e.g. "4/102") and the set symbol decide between same-named cards: Base Set has no set symbol, Jungle has a flower symbol, Fossil has a fossil symbol. Jungle/Fossil numbers 1–16 are holo, 17–32 are the non-holo versions of the same Pokémon.
 - If the card is not one of these 228 cards, or the photo shows no card, answer "none".
-- confidence: "high" if name and number/set are clearly readable, "medium" if you are fairly sure from the artwork, "low" if you are guessing.
-- seen: one short German sentence with what you can read on the card (name, number, language, edition).`;
+- confidence: "high" if name and number/set are clearly readable, "medium" if fairly sure from the artwork, "low" if guessing.
+- seen: one short German sentence with what you can read on the card (name, number, language, edition).
+Respond only with JSON matching the schema.`;
 
-const client = new Anthropic(); // liest ANTHROPIC_API_KEY aus den Vercel-Umgebungsvariablen
+const fallback = (res, reason) => res.status(200).json({ fallback: true, reason });
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Methode nicht erlaubt' });
-  }
-  if (!process.env.ANTHROPIC_API_KEY) {
-    return res.status(503).json({ error: 'Scan ist noch nicht eingerichtet: ANTHROPIC_API_KEY fehlt in Vercel.' });
   }
 
   let body = req.body;
@@ -47,50 +54,44 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Ungültiges oder zu großes Bild' });
   }
 
-  // Schutz vor Missbrauch: pro Gerät/IP und insgesamt pro Tag begrenzen
+  if (!process.env.GEMINI_API_KEY) return fallback(res, 'not-configured');
+
+  // Eigene Grenzen zusätzlich zu Googles Gratis-Kontingent (schont das Kontingent bei Missbrauch)
   const ip = String(req.headers['x-forwarded-for'] || 'local').split(',')[0].trim();
   const [perIp, total] = await Promise.all([
     rateLimit(`scan:ip:${ip}`, 40, 3600),
     rateLimit('scan:day', 400, 86400),
   ]);
-  if (!perIp || !total) {
-    return res.status(429).json({ error: 'Gerade zu viele Scans – bitte später nochmal versuchen.' });
-  }
+  if (!perIp || !total) return fallback(res, 'own-limit');
 
-  try {
-    const response = await client.beta.messages.parse({
-      model: 'claude-opus-5-5',
-      max_tokens: 2000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default', // springt ein, falls das Modell die Anfrage fälschlich ablehnt
-      system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral', ttl: '1h' } }],
-      output_config: { effort: 'low', format: betaZodOutputFormat(ScanResult) },
-      messages: [
-        {
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
-            { type: 'text', text: 'Which card is this?' },
-          ],
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  for (const model of MODELS) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ inlineData: { mimeType: mediaType, data: image } }, { text: 'Which card is this?' }],
+          },
+        ],
+        config: {
+          systemInstruction: SYSTEM,
+          responseMimeType: 'application/json',
+          responseJsonSchema: SCHEMA,
+          temperature: 0,
         },
-      ],
-    });
-
-    if (response.stop_reason === 'refusal' || !response.parsed_output) {
-      return res.status(200).json({ cardId: 'none', confidence: 'low', seen: 'Die Karte konnte nicht ausgewertet werden.' });
+      });
+      const result = JSON.parse(response.text || '{}');
+      if (!CARD_IDS.includes(result.cardId) && result.cardId !== 'none') throw new Error('Unbekannte Karten-ID');
+      return res.status(200).json({ cardId: result.cardId, confidence: result.confidence || 'low', seen: result.seen || '', source: 'gemini' });
+    } catch (err) {
+      console.error(`Gemini (${model}):`, err?.status, err?.message);
+      // Modell unbekannt/nicht verfügbar -> nächstes Modell probieren
+      if (err instanceof ApiError && (err.status === 404 || err.status === 400) && model !== MODELS.at(-1)) continue;
+      if (err instanceof ApiError && err.status === 429) return fallback(res, 'quota');
+      return fallback(res, 'error');
     }
-    return res.status(200).json(response.parsed_output);
-  } catch (err) {
-    console.error(err);
-    if (err instanceof Anthropic.AuthenticationError) {
-      return res.status(503).json({ error: 'Der API-Schlüssel für den Scan ist ungültig.' });
-    }
-    if (err instanceof Anthropic.RateLimitError) {
-      return res.status(429).json({ error: 'Die Bilderkennung ist gerade ausgelastet – bitte gleich nochmal.' });
-    }
-    if (err instanceof Anthropic.APIError) {
-      return res.status(502).json({ error: `Bilderkennung fehlgeschlagen (${err.status ?? 'Netzwerk'})` });
-    }
-    return res.status(500).json({ error: 'Scan fehlgeschlagen' });
   }
+  return fallback(res, 'error');
 }

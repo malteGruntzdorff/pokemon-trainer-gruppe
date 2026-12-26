@@ -620,7 +620,15 @@ async function shrinkImage(file) {
     canvas.height = Math.round(img.naturalHeight * scale);
     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-    return { preview: dataUrl, data: dataUrl.split(',')[1], mediaType: 'image/jpeg' };
+    // Kleine Version für die Erkennung ohne KI-Dienst
+    const small = document.createElement('canvas');
+    const s2 = Math.min(1, 400 / Math.max(canvas.width, canvas.height));
+    small.width = Math.round(canvas.width * s2);
+    small.height = Math.round(canvas.height * s2);
+    const sctx = small.getContext('2d', { willReadFrequently: true });
+    sctx.drawImage(canvas, 0, 0, small.width, small.height);
+    const pixels = sctx.getImageData(0, 0, small.width, small.height);
+    return { preview: dataUrl, data: dataUrl.split(',')[1], mediaType: 'image/jpeg', pixels };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -629,7 +637,7 @@ async function shrinkImage(file) {
 async function scanFile(file) {
   showScanState(`<div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
   try {
-    const { preview, data, mediaType } = await shrinkImage(file);
+    const { preview, data, mediaType, pixels } = await shrinkImage(file);
     showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" /><div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
     const r = await fetch('/api/scan', {
       method: 'POST',
@@ -637,7 +645,8 @@ async function scanFile(file) {
       body: JSON.stringify({ image: data, mediaType }),
     });
     const res = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(res.error || `Fehler ${r.status}`);
+    if (!r.ok && !res.fallback) throw new Error(res.error || `Fehler ${r.status}`);
+    if (res.fallback) return localScan(preview, pixels, res.reason);
     if (res.cardId === 'none' || !state.byId.has(res.cardId)) {
       showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" />
         <h3>Keine passende Karte erkannt</h3>
@@ -652,6 +661,37 @@ async function scanFile(file) {
   } catch (e) {
     showScanState(`<h3>Scan fehlgeschlagen</h3><p class="note">${esc(e.message)}</p><button class="scan-again" id="scan-again" type="button">Nochmal versuchen</button>`);
   }
+}
+
+// Fallback: Erkennung direkt auf dem Handy, Auswahl aus den 3 ähnlichsten Karten
+const FALLBACK_REASON = {
+  quota: 'Das kostenlose Gemini-Kontingent ist für heute aufgebraucht.',
+  'own-limit': 'Das Scan-Limit für heute ist erreicht.',
+  'not-configured': 'Die KI-Erkennung ist nicht eingerichtet.',
+  error: 'Die KI-Erkennung ist gerade nicht erreichbar.',
+};
+async function localScan(preview, pixels, reason) {
+  const { localMatch } = await import('/match.js');
+  const { cardFound, top } = await localMatch(pixels);
+  const options = top
+    .map(({ id }) => state.byId.get(id))
+    .map((c) => `<button class="pick" data-id="${c.id}" type="button">
+        <img src="${c.img}" alt="" />
+        <span><b>${esc(c.nameDe)}</b><small>${SET_SHORT[c.set]} #${c.num}</small></span>
+      </button>`)
+    .join('');
+  showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" />
+    <h3>Welche Karte ist es?</h3>
+    <p class="note">${FALLBACK_REASON[reason] || FALLBACK_REASON.error} Deshalb wurde direkt auf dem Handy verglichen.${cardFound ? '' : ' Der Kartenrand war schwer zu erkennen – fotografiere die Karte möglichst formatfüllend.'}</p>
+    <div class="picks">${options}</div>
+    <button class="scan-again" id="scan-again" type="button">Keine davon – nochmal scannen</button>`);
+  $('#modal').querySelectorAll('.pick').forEach((b) => {
+    b.onclick = () => {
+      state.scan = { cardId: b.dataset.id, confidence: 'low', seen: 'Ohne KI auf dem Handy verglichen – bitte prüfen.' };
+      state.modalCard = b.dataset.id;
+      renderModal();
+    };
+  });
 }
 
 $('#scan-btn').onclick = () => $('#scan-input').click();
