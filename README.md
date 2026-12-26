@@ -10,7 +10,7 @@ Sammel-Tracker für die ersten drei Pokémon-Sets (Base Set, Jungle, Fossil – 
 
 | Teil | Datei |
 |---|---|
-| Frontend (ohne Build) | `public/index.html`, `public/app.js`, `public/styles.css` |
+| Frontend (ohne Build) | `public/index.html`, `public/main.js`, `public/styles.css` |
 | Kartendaten (inkl. deutscher Namen) | `public/cards.json` |
 | API (Vercel Function) | `api/collection.js` – `GET` alle Sammlungen, `POST {person, cardId, owned}` |
 | Speicher | `lib/store.js` – Upstash Redis auf Vercel, lokal `.data/collection.json` |
