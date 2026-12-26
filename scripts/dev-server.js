@@ -3,7 +3,7 @@
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import handler from './api/collection.js';
+import handler from '../api/collection.js';
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(process.cwd(), 'public');
