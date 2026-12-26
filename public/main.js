@@ -13,7 +13,7 @@ const TYPE_DE = {
 const RARITY_DE = { 'Rare Holo': 'Holo', Rare: 'Selten', Uncommon: 'Nicht so häufig', Common: 'Häufig', '': 'Ohne' };
 const SET_SHORT = { base1: 'Base', base3: 'Fossil', base2: 'Jungle' };
 
-const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null, scan: null };
+const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null, scan: null, de: {}, deAt: null };
 PEOPLE.forEach((p) => (state.owned[p.id] = new Set()));
 state.cond = {};
 PEOPLE.forEach((p) => (state.cond[p.id] = {}));
@@ -55,26 +55,40 @@ const hasPrices = () => Object.keys(state.prices).length > 0;
 function personValue(personId) {
   let total = 0, unset = 0;
   for (const id of state.owned[personId]) {
-    const t = state.prices[id]?.trend;
-    if (!t) continue;
-    const cond = condOf(personId, id);
-    if (!cond) unset++;
-    total += t * condFactor(cond);
+    const p = shownPrice(id, personId);
+    if (!p) continue;
+    if (!condOf(personId, id)) unset++;
+    total += p.value;
   }
   return { total, unset };
 }
-const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis über alle Sprachen und Zustände. „ab“ = günstigstes Angebot. Der Wert nach Zustand ist eine Schätzung (z. B. Good ≈ 60 % vom Trend); Karten ohne Zustandsangabe zählen als Good.';
+const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot ab diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
 // Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
-function shownPrice(cardId, personId) {
+// Preis einer Karte in einem Zustand: deutsches Angebot „ab Zustand“ (CardTrader) oder Schätzung
+function priceFor(cardId, cond) {
+  const deCard = state.de[cardId];
+  const de = deCard?.[cond];
+  if (de != null) return { value: de, exact: true };
+  // Besserer Zustand ohne deutsches Angebot: vom nächstschlechteren deutschen Preis hochrechnen
+  if (deCard) {
+    const idx = CONDITIONS.findIndex((k) => k.id === cond);
+    for (let i = idx + 1; i < CONDITIONS.length; i++) {
+      const base = deCard[CONDITIONS[i].id];
+      if (base != null) return { value: (base * condFactor(cond)) / CONDITIONS[i].f, exact: false };
+    }
+  }
   const t = trendOf(cardId);
-  if (t == null) return null;
+  return t == null ? null : { value: t * condFactor(cond), exact: false };
+}
+function shownPrice(cardId, personId) {
   const own = personId && state.owned[personId].has(cardId) ? condOf(personId, cardId) : null;
   const cond = own || DEFAULT_COND;
-  return { value: t * condFactor(cond), cond, own: !!own };
+  const p = priceFor(cardId, cond);
+  return p ? { ...p, cond, own: !!own } : null;
 }
 const priceHtml = (cardId, personId) => {
   const p = shownPrice(cardId, personId);
-  return p ? `${eur(p.value)} <small class="${p.own ? 'own' : ''}">${p.cond}</small>` : '';
+  return p ? `${p.exact ? '' : '~'}${eur(p.value)} <small class="${p.own ? 'own' : ''}">${p.cond}</small>` : '';
 };
 function sortCards(list, sort, personId) {
   const v = (c, missing) => shownPrice(c.id, personId)?.value ?? missing;
@@ -87,6 +101,8 @@ async function loadPrices() {
   if (!r.ok) throw new Error('Preise nicht verfügbar');
   const data = await r.json();
   state.prices = data.prices || {};
+  state.de = data.de || {};
+  state.deAt = data.deAt || null;
   state.pricesAt = data.fallback ? null : data.fetchedAt;
 }
 
@@ -573,7 +589,7 @@ function renderModal() {
         const myCond = mine ? condOf(me.id, c.id) : null;
         const trend = state.prices[c.id]?.trend;
         const condPicker = mine
-          ? `<div class="owners-label">Zustand deiner Karte${trend ? ` · Wert ≈ <b>${eur(trend * condFactor(myCond))}</b>` : ''}</div>
+          ? `<div class="owners-label">Zustand deiner Karte${(() => { const sp = shownPrice(c.id, me.id); return sp ? ` · Wert <b>${sp.exact ? '' : '~'}${eur(sp.value)}</b>` : ''; })()}</div>
              <div class="conds" style="--c:${pColor(me.id)}">${CONDITIONS.map((k) => `<button class="cond ${myCond === k.id ? 'on' : ''}" data-cond="${k.id}" type="button" title="${k.label}">${k.id}</button>`).join('')}</div>
              ${myCond ? '' : '<p class="note" style="margin:0">Noch kein Zustand gewählt – gerechnet wird mit Good.</p>'}`
           : '';
@@ -587,10 +603,10 @@ function renderModal() {
       ${(() => {
         const p = state.prices[c.id];
         const prices = p
-          ? `<div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>
-             <details class="cond-table"><summary>Geschätzter Wert je Zustand</summary>
-               <div>${CONDITIONS.map((k) => `<span>${k.id} · ${k.label}</span><b>${eur(p.trend * k.f)}</b>`).join('')}</div>
-             </details>`
+          ? `<div class="price-head">Deutsch, ab Zustand${state.de[c.id] ? ` · ${state.de[c.id].n} Angebote` : ' · kein deutsches Angebot'}</div>
+             <div class="cond-grid">${CONDITIONS.map((k) => { const pf = priceFor(c.id, k.id); return `<div class="${pf?.exact ? '' : 'est'}"><span>${k.id}</span><b>${pf ? (pf.exact ? '' : '~') + eur(pf.value) : '–'}</b></div>`; }).join('')}</div>
+             <div class="price-head">Cardmarket, alle Sprachen</div>
+             <div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>`
           : '';
         const link = c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '';
         return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
