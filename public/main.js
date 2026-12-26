@@ -34,6 +34,8 @@ const condOf = (personId, cardId) => state.cond[personId]?.[cardId] || null;
 const condFactor = (id) => (CONDITIONS.find((c) => c.id === id) || CONDITIONS.find((c) => c.id === DEFAULT_COND)).f;
 // Cardmarket direkt gefiltert öffnen: Deutsch (3), mindestens Good (4)
 const cmUrl = (c) => `${c.cm}?language=3&minCondition=4`;
+// CardTrader direkt auf deutsche Angebote gefiltert (Zustandsfilter übernimmt CardTrader per Link nicht zuverlässig)
+const ctUrl = (url) => `${url}?${encodeURIComponent('q[terms][properties_hash.pokemon_language.keyword][]')}=de`;
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -630,7 +632,7 @@ function renderModal() {
         const p = state.prices[c.id];
         const cmLine = p ? `<p class="line muted">Cardmarket (alle Sprachen): Trend ${eur(p.trend)} · ab ${eur(p.low)}</p>` : '';
         const ct = state.ctLinks?.[c.id];
-        const links = `<div class="links">${c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : ''}${ct ? `<a class="cm-link ct-link" href="${esc(ct)}" target="_blank" rel="noopener">CardTrader ↗</a>` : ''}</div>`;
+        const links = `<div class="links">${c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : ''}${ct ? `<a class="cm-link ct-link" href="${esc(ctUrl(ct))}" target="_blank" rel="noopener">CardTrader ↗</a>` : ''}</div>`;
         const note = hasPrice ? '<p class="note">~ = kein deutsches Angebot in diesem Zustand, geschätzt aus Cardmarket</p>' : '';
 
         return `${toggle}${chips}${mineLine}${othersLine}${cmLine}${links}${note}`;
