@@ -13,13 +13,40 @@ const TYPE_DE = {
 const RARITY_DE = { 'Rare Holo': 'Holo', Rare: 'Selten', Uncommon: 'Nicht so häufig', Common: 'Häufig', '': 'Ohne' };
 const SET_SHORT = { base1: 'Base', base3: 'Fossil', base2: 'Jungle' };
 
-const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null };
+const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null };
 PEOPLE.forEach((p) => (state.owned[p.id] = new Set()));
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const owners = (cardId) => PEOPLE.filter((p) => state.owned[p.id].has(cardId));
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+
+// ---------- Preise (Cardmarket über TCGdex) ----------
+const eur = (v) =>
+  v == null ? '–' : v.toLocaleString('de-DE', { style: 'currency', currency: 'EUR', minimumFractionDigits: v >= 100 ? 0 : 2, maximumFractionDigits: v >= 100 ? 0 : 2 });
+const trendOf = (id) => state.prices[id]?.trend ?? null;
+function valueOf(ids) {
+  let trend = 0, low = 0;
+  for (const id of ids) {
+    const p = state.prices[id];
+    if (p) { trend += p.trend || 0; low += p.low || 0; }
+  }
+  return { trend, low };
+}
+const hasPrices = () => Object.keys(state.prices).length > 0;
+const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis, grob der Wert einer Karte in gutem Zustand. „ab“ = günstigstes Angebot, oft in schlechtem Zustand.';
+function sortCards(list, sort) {
+  if (sort === 'price-desc') return [...list].sort((a, b) => (trendOf(b.id) ?? -1) - (trendOf(a.id) ?? -1));
+  if (sort === 'price-asc') return [...list].sort((a, b) => (trendOf(a.id) ?? 1e9) - (trendOf(b.id) ?? 1e9));
+  return list;
+}
+async function loadPrices() {
+  const r = await fetch('/api/prices');
+  if (!r.ok) throw new Error('Preise nicht verfügbar');
+  const data = await r.json();
+  state.prices = data.prices || {};
+  state.pricesAt = data.fallback ? null : data.fetchedAt;
+}
 
 // ---------- Kleine Helfer für gespeicherte Filter ----------
 const store = {
@@ -76,11 +103,11 @@ function toast(msg, { action, onAction, error } = {}) {
 }
 
 // ---------- Router ----------
-function route() {
+function route(keepScroll = false) {
   const path = decodeURIComponent(location.pathname).toLowerCase().replace(/\/+$/, '') || '/';
   const person = PEOPLE.find((p) => '/' + p.id === path);
   renderNav(path);
-  window.scrollTo(0, 0);
+  if (keepScroll !== true) window.scrollTo(0, 0);
   if (person) return renderPerson(person);
   if (path === '/uebersicht') return renderOverview();
   return renderHome();
@@ -92,7 +119,7 @@ document.addEventListener('click', (e) => {
   e.preventDefault();
   go(a.getAttribute('href'));
 });
-window.addEventListener('popstate', route);
+window.addEventListener('popstate', () => route());
 
 function renderNav(path) {
   $('#nav').innerHTML =
@@ -123,16 +150,38 @@ function bindToggle() {
   btn.onclick = () => {
     filtersOpen = !filtersOpen;
     try { localStorage.setItem('filtersOpen', filtersOpen ? '1' : '0'); } catch {}
+    openedAtY = window.scrollY;
+    ignoreScrollUntil = performance.now() + 400;
     apply();
   };
+  closeFilters = () => {
+    if (!filtersOpen) return;
+    filtersOpen = false;
+    try { localStorage.setItem('filtersOpen', '0'); } catch {}
+    apply();
+  };
+  openedAtY = window.scrollY;
   apply();
 }
+let openedAtY = 0;
+let ignoreScrollUntil = 0;
+let closeFilters = () => {};
+window.addEventListener('scroll', () => {
+  // Direkt nach dem Antippen: Scroll-Bewegungen des Browsers ignorieren
+  if (performance.now() < ignoreScrollUntil) { openedAtY = window.scrollY; return; }
+  // Nach unten scrollen (mehr als ein Stück) klappt die Filter zu
+  if (filtersOpen && window.scrollY - openedAtY > 80) closeFilters();
+  if (window.scrollY < openedAtY) openedAtY = window.scrollY;
+}, { passive: true });
 
 // ======================================================================
 // Startseite
 // ======================================================================
 function renderHome() {
-  const ranked = PEOPLE.map((p) => ({ ...p, ...statsFor(p.id) })).sort((a, b) => b.have - a.have);
+  current = null;
+  const ranked = PEOPLE.map((p) => ({ ...p, ...statsFor(p.id), value: valueOf(state.owned[p.id]) })).sort((a, b) => b.have - a.have);
+  const groupValue = PEOPLE.reduce((sum, p) => sum + valueOf(state.owned[p.id]).trend, 0);
+  const fullValue = valueOf(state.cards.map((c) => c.id)).trend;
   const anyone = state.cards.filter((c) => owners(c.id).length > 0).length;
   const all4 = state.cards.filter((c) => owners(c.id).length === PEOPLE.length).length;
   const holos = state.cards.filter((c) => c.rarity === 'Rare Holo');
@@ -150,6 +199,7 @@ function renderHome() {
             <span class="pct">${pct(p.have, p.total)} %</span>
           </div>
           <div class="bar"><i style="width:${pct(p.have, p.total)}%"></i></div>
+          ${hasPrices() ? `<div class="worth">Wert ≈ <b>${eur(p.value.trend)}</b> <span>· ab ${eur(p.value.low)}</span></div>` : ''}
           <div class="lines">
             ${p.perSet.map((s) => `<div><span>${s.name}</span><div class="bar"><i style="width:${pct(s.have, s.total)}%"></i></div><span>${s.have}/${s.total}</span></div>`).join('')}
           </div>
@@ -162,7 +212,11 @@ function renderHome() {
       <div class="panel stat"><b>${state.cards.length - anyone}</b><span>Karten hat noch niemand</span></div>
       <div class="panel stat"><b>${all4}</b><span>Karten haben alle vier</span></div>
       <div class="panel stat"><b>${holosOwned}<small style="font-size:14px;color:var(--muted)"> / ${holos.length}</small></b><span>Holos in der Gruppe</span></div>
+      ${hasPrices() ? `
+      <div class="panel stat"><b>${eur(groupValue)}</b><span>Wert aller vier Sammlungen (Trend)</span></div>
+      <div class="panel stat"><b>${eur(fullValue)}</b><span>Alle 228 Karten einmal komplett (Trend)</span></div>` : ''}
     </div>
+    ${hasPrices() ? `<p class="note">${PRICE_NOTE}${state.pricesAt ? ` Stand: ${new Date(state.pricesAt).toLocaleDateString('de-DE')}.` : ''}</p>` : ''}
 
     <h2>Pro Set (Gruppe gesamt)</h2>
     <div class="stats">
@@ -180,7 +234,8 @@ function renderHome() {
 // ======================================================================
 // Personen-Seite (Checkliste)
 // ======================================================================
-const PERSON_DEFAULTS = { q: '', set: 'all', status: 'all', type: '', rarity: '', others: false };
+const PERSON_DEFAULTS = { q: '', set: 'all', status: 'all', type: '', rarity: '', others: false, sort: 'num' };
+const SORT_OPTIONS = `<option value="num">Sortieren: Nummer</option><option value="price-desc">Preis: teuerste zuerst</option><option value="price-asc">Preis: günstigste zuerst</option>`;
 let current = null; // { person, filters }
 
 function renderPerson(person, keepOpen = false) {
@@ -212,6 +267,7 @@ function renderPerson(person, keepOpen = false) {
         <select id="f-type" aria-label="Typ"><option value="">Alle Typen</option>${types.map((t) => `<option value="${t}">${TYPE_DE[t] || t}</option>`).join('')}</select>
         <select id="f-rarity" aria-label="Seltenheit"><option value="">Alle Seltenheiten</option>${rarities.map((r) => `<option value="${r || '-'}">${RARITY_DE[r]}</option>`).join('')}</select>
         <button class="chip" id="f-others" title="Karten, die dir fehlen, aber jemand anderes hat">Fehlt mir, andere haben sie</button>
+        <select id="f-sort" aria-label="Sortierung">${SORT_OPTIONS}</select>
       </div>
       <div class="row"><button class="reset" id="f-reset">Filter zurücksetzen</button><span class="count" id="count"></span></div>
       </div>
@@ -238,6 +294,8 @@ function renderPerson(person, keepOpen = false) {
   $('#f-rarity').value = filters.rarity;
   $('#f-type').onchange = (e) => { filters.type = e.target.value; save(); renderGrid(); };
   $('#f-rarity').onchange = (e) => { filters.rarity = e.target.value; save(); renderGrid(); };
+  $('#f-sort').value = filters.sort;
+  $('#f-sort').onchange = (e) => { filters.sort = e.target.value; save(); renderGrid(); };
   const othersBtn = $('#f-others');
   othersBtn.classList.toggle('on', filters.others);
   othersBtn.onclick = () => { filters.others = !filters.others; othersBtn.classList.toggle('on', filters.others); save(); renderGrid(); };
@@ -248,7 +306,7 @@ function renderPerson(person, keepOpen = false) {
     const tile = e.target.closest('.card');
     if (!tile) return;
     const id = tile.dataset.card;
-    if (e.target.closest('.info')) return openModal(id);
+    if (e.target.closest('.info, .meta')) return openModal(id);
     setOwned(person.id, id, !state.owned[person.id].has(id));
   };
 
@@ -268,6 +326,7 @@ function renderHero() {
       <div class="big">${s.have}<small> / ${s.total} · ${pct(s.have, s.total)} %</small></div>
     </div>
     <div class="bar"><i style="width:${pct(s.have, s.total)}%"></i></div>
+    ${hasPrices() ? (() => { const v = valueOf(state.owned[person.id]); return `<div class="worth">Sammlungswert ≈ <b>${eur(v.trend)}</b> <span>· ab ${eur(v.low)}</span></div>`; })() : ''}
     <div class="setstats">
       ${s.perSet.map((x) => `<div class="setstat"><span>${x.name}</span><b>${x.have}/${x.total}</b><div class="bar"><i style="width:${pct(x.have, x.total)}%"></i></div></div>`).join('')}
     </div>`;
@@ -299,13 +358,14 @@ function tileHtml(c, personId) {
     <div class="meta">
       <span class="name">${esc(c.nameDe)}</span>
       <span class="num">#${c.num} · ${SET_SHORT[c.set]}</span>
+      ${trendOf(c.id) != null ? `<span class="price-line">${eur(trendOf(c.id))}</span>` : ''}
       <div class="dots">${PEOPLE.map((p) => `<span class="dot ${state.owned[p.id].has(c.id) ? 'has' : ''}" style="--c:${pColor(p.id)}" title="${p.name}"></span>`).join('')}</div>
     </div>`;
 }
 
 function renderGrid() {
   const { person, filters } = current;
-  const list = state.cards.filter((c) => matches(c, filters, person.id));
+  const list = sortCards(state.cards.filter((c) => matches(c, filters, person.id)), filters.sort);
   $('#count').textContent = `${list.length} Karten`;
   if (!list.length) {
     $('#grid').innerHTML = `<p class="empty" style="grid-column:1/-1">Keine Karten für diese Filter.</p>`;
@@ -314,7 +374,7 @@ function renderGrid() {
   let html = '';
   let lastSet = null;
   for (const c of list) {
-    if (filters.set === 'all' && c.set !== lastSet) {
+    if (filters.set === 'all' && filters.sort === 'num' && c.set !== lastSet) {
       const s = state.sets.find((x) => x.id === c.set);
       html += `<h3 class="set-title">${s.name} · ${s.nameDe}</h3>`;
       lastSet = c.set;
@@ -328,7 +388,7 @@ function renderGrid() {
 // ======================================================================
 // Übersicht: Wer hat welche Karte?
 // ======================================================================
-const OV_DEFAULTS = { q: '', set: 'all', who: 'all', missingFor: '' };
+const OV_DEFAULTS = { q: '', set: 'all', who: 'all', missingFor: '', sort: 'num' };
 
 function renderOverview() {
   current = null;
@@ -336,7 +396,7 @@ function renderOverview() {
   f.q = '';
   $('#app').innerHTML = `
     <h1>Wer hat welche Karte?</h1>
-    <p class="sub">Tippe auf eine Karte, um sie groß zu sehen und für jeden abzuhaken.</p>
+    <p class="sub">Tippe auf eine Karte für Details und Preise. Abhaken geht auf der eigenen Seite.</p>
     <div class="filters">
       <div class="row">
         <input class="search" id="q" type="search" placeholder="Name oder Nr. suchen" autocomplete="off" />
@@ -354,6 +414,7 @@ function renderOverview() {
           <option value="">Fehlt bei: egal</option>
           ${PEOPLE.map((p) => `<option value="${p.id}">Fehlt bei ${p.name}</option>`).join('')}
         </select>
+        <select id="f-sort" aria-label="Sortierung">${SORT_OPTIONS}</select>
         <button class="reset" id="f-reset">Filter zurücksetzen</button>
         <span class="count" id="count"></span>
       </div>
@@ -376,13 +437,15 @@ function renderOverview() {
   }
   $('#f-missing').value = f.missingFor;
   $('#f-missing').onchange = (e) => { f.missingFor = e.target.value; save(); draw(); };
+  $('#f-sort').value = f.sort;
+  $('#f-sort').onchange = (e) => { f.sort = e.target.value; save(); draw(); };
   let t;
   $('#q').oninput = (e) => { clearTimeout(t); t = setTimeout(() => { f.q = e.target.value; draw(); }, 120); };
   $('#list').onclick = (e) => { const r = e.target.closest('.list-row'); if (r) openModal(r.dataset.card); };
 
   function draw() {
     const q = f.q.trim().toLowerCase();
-    const list = state.cards.filter((c) => {
+    const list = sortCards(state.cards.filter((c) => {
       const n = owners(c.id).length;
       if (f.set !== 'all' && c.set !== f.set) return false;
       if (f.who === 'none' && n !== 0) return false;
@@ -392,7 +455,7 @@ function renderOverview() {
       if (f.missingFor && state.owned[f.missingFor].has(c.id)) return false;
       if (q && !(c.name.toLowerCase().includes(q) || c.nameDe.toLowerCase().includes(q) || String(c.num) === q.replace('#', ''))) return false;
       return true;
-    });
+    }), f.sort);
     $('#count').textContent = `${list.length} Karten`;
     $('#list').innerHTML = list.length
       ? `<div class="list-head"><span></span><span style="text-align:left">Karte</span>${PEOPLE.map((p) => `<span style="color:${pColor(p.id)}">${p.name[0]}</span>`).join('')}</div>` +
@@ -405,7 +468,7 @@ function renderOverview() {
 function rowHtml(c) {
   return `
     <img src="${c.img}" alt="" loading="lazy" decoding="async" width="245" height="342" />
-    <div class="t"><b>${esc(c.nameDe)}</b><small>#${c.num} ${SET_SHORT[c.set]} · ${esc(c.name)}</small></div>
+    <div class="t"><b>${esc(c.nameDe)}</b><small>#${c.num} ${SET_SHORT[c.set]} · ${esc(c.name)}${trendOf(c.id) != null ? ` · <b class="price">${eur(trendOf(c.id))}</b>` : ''}</small></div>
     ${PEOPLE.map((p) => `<span class="cell ${state.owned[p.id].has(c.id) ? 'has' : ''}" style="--c:${pColor(p.id)}" title="${p.name}">${p.name[0]}</span>`).join('')}`;
 }
 
@@ -429,18 +492,36 @@ function renderModal() {
         <h3>${esc(c.nameDe)} <small style="color:var(--muted);font-weight:600">· ${esc(c.name)}</small></h3>
         <div class="facts">${s.name} #${c.num}/${s.total} · ${TYPE_DE[c.type] || c.type} · ${RARITY_DE[c.rarity] || c.rarity}</div>
       </div>
-      <div class="owners">
-        ${PEOPLE.map((p) => {
-          const has = state.owned[p.id].has(c.id);
-          return `<button class="owner ${has ? 'has' : ''}" data-p="${p.id}" style="--c:${pColor(p.id)}" aria-pressed="${has}"><span>${p.name}</span><span>${has ? '✓ hat sie' : 'fehlt'}</span></button>`;
-        }).join('')}
-      </div>
+      ${(() => {
+        const me = current?.person;
+        const mine = me && state.owned[me.id].has(c.id);
+        const toggle = me
+          ? `<button class="own-toggle ${mine ? 'has' : ''}" id="own-toggle" style="--c:${pColor(me.id)}" aria-pressed="${mine}">${mine ? `✓ ${me.name} hat sie – entfernen` : `Als „hab ich“ abhaken`}</button>`
+          : '';
+        const others = PEOPLE.filter((p) => p.id !== me?.id);
+        return `${toggle}
+          <div class="owners-label">${me ? 'Bei den anderen' : 'Wer hat sie?'}</div>
+          <div class="owners">${others.map((p) => {
+            const has = state.owned[p.id].has(c.id);
+            return `<div class="owner ${has ? 'has' : ''}" style="--c:${pColor(p.id)}"><span>${p.name}</span><span>${has ? '✓ hat sie' : 'fehlt'}</span></div>`;
+          }).join('')}</div>`;
+      })()}
+      ${(() => {
+        const p = state.prices[c.id];
+        const prices = p
+          ? `<div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>`
+          : '';
+        const link = c.cm ? `<a class="cm-link" href="${c.cm}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '';
+        return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
+      })()}
       <button class="close" id="close">Schließen</button>
     </div>`;
   $('#close').onclick = () => $('#modal').close();
-  $('#modal').querySelectorAll('.owner').forEach((b) => {
-    b.onclick = () => setOwned(b.dataset.p, c.id, !state.owned[b.dataset.p].has(c.id));
-  });
+  const own = $('#own-toggle');
+  if (own && current) {
+    const me = current.person.id;
+    own.onclick = () => setOwned(me, c.id, !state.owned[me].has(c.id));
+  }
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.target.close(); });
 $('#modal').addEventListener('close', () => (state.modalCard = null));
@@ -491,4 +572,7 @@ document.addEventListener('visibilitychange', async () => {
     return;
   }
   route();
+  loadPrices()
+    .then(() => route(true))
+    .catch(() => {});
 })();

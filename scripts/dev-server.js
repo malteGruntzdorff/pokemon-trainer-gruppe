@@ -3,7 +3,6 @@
 import http from 'node:http';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import handler from '../api/collection.js';
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC = path.join(process.cwd(), 'public');
@@ -15,11 +14,17 @@ http
     res.status = (c) => ((res.statusCode = c), res);
     res.json = (o) => (res.setHeader('Content-Type', 'application/json'), res.end(JSON.stringify(o)));
 
-    if (url.pathname === '/api/collection') {
+    const api = url.pathname.match(/^\/api\/([a-z-]+)$/);
+    if (api) {
       let body = '';
       for await (const chunk of req) body += chunk;
       req.body = body;
-      return handler(req, res);
+      try {
+        const { default: handler } = await import(`../api/${api[1]}.js`);
+        return handler(req, res);
+      } catch {
+        return res.status(404).json({ error: 'Nicht gefunden' });
+      }
     }
 
     let file = path.join(PUBLIC, url.pathname);
