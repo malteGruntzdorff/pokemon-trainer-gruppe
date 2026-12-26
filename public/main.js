@@ -64,9 +64,22 @@ function personValue(personId) {
   return { total, unset };
 }
 const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis über alle Sprachen und Zustände. „ab“ = günstigstes Angebot. Der Wert nach Zustand ist eine Schätzung (z. B. Good ≈ 60 % vom Trend); Karten ohne Zustandsangabe zählen als Good.';
-function sortCards(list, sort) {
-  if (sort === 'price-desc') return [...list].sort((a, b) => (trendOf(b.id) ?? -1) - (trendOf(a.id) ?? -1));
-  if (sort === 'price-asc') return [...list].sort((a, b) => (trendOf(a.id) ?? 1e9) - (trendOf(b.id) ?? 1e9));
+// Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
+function shownPrice(cardId, personId) {
+  const t = trendOf(cardId);
+  if (t == null) return null;
+  const own = personId && state.owned[personId].has(cardId) ? condOf(personId, cardId) : null;
+  const cond = own || DEFAULT_COND;
+  return { value: t * condFactor(cond), cond, own: !!own };
+}
+const priceHtml = (cardId, personId) => {
+  const p = shownPrice(cardId, personId);
+  return p ? `${eur(p.value)} <small class="${p.own ? 'own' : ''}">${p.cond}</small>` : '';
+};
+function sortCards(list, sort, personId) {
+  const v = (c, missing) => shownPrice(c.id, personId)?.value ?? missing;
+  if (sort === 'price-desc') return [...list].sort((a, b) => v(b, -1) - v(a, -1));
+  if (sort === 'price-asc') return [...list].sort((a, b) => v(a, 1e9) - v(b, 1e9));
   return list;
 }
 async function loadPrices() {
@@ -413,14 +426,14 @@ function tileHtml(c, personId) {
     <div class="meta">
       <span class="name">${esc(c.nameDe)}</span>
       <span class="num">#${c.num} · ${SET_SHORT[c.set]}</span>
-      ${trendOf(c.id) != null ? `<span class="price-line">${eur(trendOf(c.id))}</span>` : ''}
+      <span class="price-line">${priceHtml(c.id, personId)}</span>
       <div class="dots">${PEOPLE.map((p) => `<span class="dot ${state.owned[p.id].has(c.id) ? 'has' : ''}" style="--c:${pColor(p.id)}" title="${p.name}"></span>`).join('')}</div>
     </div>`;
 }
 
 function renderGrid() {
   const { person, filters } = current;
-  const list = sortCards(state.cards.filter((c) => matches(c, filters, person.id)), filters.sort);
+  const list = sortCards(state.cards.filter((c) => matches(c, filters, person.id)), filters.sort, person.id);
   $('#count').textContent = `${list.length} Karten`;
   if (!list.length) {
     $('#grid').innerHTML = `<p class="empty" style="grid-column:1/-1">Keine Karten für diese Filter.</p>`;
@@ -523,7 +536,7 @@ function renderOverview() {
 function rowHtml(c) {
   return `
     <img src="${c.img}" alt="" loading="lazy" decoding="async" width="245" height="342" />
-    <div class="t"><b>${esc(c.nameDe)}</b><small>#${c.num} ${SET_SHORT[c.set]} · ${esc(c.name)}${trendOf(c.id) != null ? ` · <b class="price">${eur(trendOf(c.id))}</b>` : ''}</small></div>
+    <div class="t"><b>${esc(c.nameDe)}</b><small>#${c.num} ${SET_SHORT[c.set]} · ${esc(c.name)}${trendOf(c.id) != null ? ` · <b class="price">${priceHtml(c.id)}</b>` : ''}</small></div>
     ${PEOPLE.map((p) => `<span class="cell ${state.owned[p.id].has(c.id) ? 'has' : ''}" style="--c:${pColor(p.id)}" title="${p.name}">${p.name[0]}</span>`).join('')}`;
 }
 
@@ -568,7 +581,7 @@ function renderModal() {
           <div class="owners-label">${me ? 'Bei den anderen' : 'Wer hat sie?'}</div>
           <div class="owners">${others.map((p) => {
             const has = state.owned[p.id].has(c.id);
-            return `<div class="owner ${has ? 'has' : ''}" style="--c:${pColor(p.id)}"><span>${p.name}</span><span>${has ? '✓ hat sie' : 'fehlt'}</span></div>`;
+            return `<div class="owner ${has ? 'has' : ''}" style="--c:${pColor(p.id)}"><span>${p.name}</span><span>${has ? `✓ ${condOf(p.id, c.id) || 'hat sie'}` : 'fehlt'}</span></div>`;
           }).join('')}</div>`;
       })()}
       ${(() => {
@@ -619,6 +632,7 @@ function refreshCard(cardId) {
       chk.setAttribute('aria-pressed', mine);
       chk.setAttribute('aria-label', `${c.nameDe} ${mine ? 'entfernen' : 'abhaken'}`);
       $('.cond-badge', tile).textContent = mine ? condOf(current.person.id, cardId) || '' : '';
+      $('.price-line', tile).innerHTML = priceHtml(cardId, current.person.id);
       tile.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('has', state.owned[PEOPLE[i].id].has(cardId)));
     }
     renderHero();
