@@ -13,7 +13,7 @@ const TYPE_DE = {
 const RARITY_DE = { 'Rare Holo': 'Holo', Rare: 'Selten', Uncommon: 'Nicht so häufig', Common: 'Häufig', '': 'Ohne' };
 const SET_SHORT = { base1: 'Base', base3: 'Fossil', base2: 'Jungle' };
 
-const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null };
+const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null, scan: null };
 PEOPLE.forEach((p) => (state.owned[p.id] = new Set()));
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -494,6 +494,7 @@ function renderModal() {
     <button class="modal-x" id="modal-x" aria-label="Schließen">✕</button>
     <div class="modal-body">
       <img src="${c.imgL}" alt="${esc(c.nameDe)}" />
+      ${scanBannerHtml(c)}
       <div>
         <h3>${esc(c.nameDe)} <small style="color:var(--muted);font-weight:600">· ${esc(c.name)}</small></h3>
         <div class="facts">${s.name} #${c.num}/${s.total} · ${TYPE_DE[c.type] || c.type} · ${RARITY_DE[c.rarity] || c.rarity}</div>
@@ -524,6 +525,8 @@ function renderModal() {
     </div>`;
   $('#close').onclick = () => $('#modal').close();
   $('#modal-x').onclick = () => $('#modal').close();
+  const again = $('#scan-again');
+  if (again) again.onclick = () => $('#scan-input').click();
   const own = $('#own-toggle');
   if (own && current) {
     const me = current.person.id;
@@ -533,6 +536,7 @@ function renderModal() {
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.target.close(); });
 $('#modal').addEventListener('close', () => {
   state.modalCard = null;
+  state.scan = null;
   // Fokus-Rahmen auf der zuvor angetippten Karte entfernen
   const blur = () => document.activeElement?.closest?.('.card, .list-row') && document.activeElement.blur();
   blur();
@@ -572,6 +576,90 @@ document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible') return;
   try { await loadCollection(); refreshAll(); } catch {}
 });
+
+// ======================================================================
+// Karte scannen (Foto -> /api/scan -> Detail-Dialog)
+// ======================================================================
+const CONF_DE = { high: 'sicher erkannt', medium: 'ziemlich sicher', low: 'unsicher – bitte prüfen' };
+
+function scanBannerHtml(c) {
+  const sc = state.scan;
+  if (!sc || sc.cardId !== c.id) return '';
+  const missing = PEOPLE.filter((p) => !state.owned[p.id].has(c.id)).map((p) => p.name);
+  return `
+    <div class="scan-banner ${sc.confidence}">
+      <div class="scan-head"><b>📷 Gescannt</b><span>${CONF_DE[sc.confidence] || ''}</span></div>
+      ${sc.seen ? `<p>${esc(sc.seen)}</p>` : ''}
+      <p class="scan-missing">${missing.length ? `Fehlt noch bei: <b>${missing.join(', ')}</b>` : 'Haben schon alle vier.'}</p>
+      <button class="scan-again" id="scan-again" type="button">Andere Karte scannen</button>
+    </div>`;
+}
+
+function showScanState(html) {
+  const m = $('#modal');
+  m.innerHTML = `<button class="modal-x" id="modal-x" aria-label="Schließen">✕</button><div class="modal-body scan-state">${html}</div>`;
+  $('#modal-x').onclick = () => m.close();
+  const again = $('#scan-again');
+  if (again) again.onclick = () => $('#scan-input').click();
+  if (!m.open) { document.activeElement?.blur(); m.showModal(); }
+}
+
+// Foto verkleinern (lange Kante max. 1280 px) und als JPEG-Base64 liefern
+async function shrinkImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('Bild konnte nicht gelesen werden'));
+      i.src = url;
+    });
+    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    return { preview: dataUrl, data: dataUrl.split(',')[1], mediaType: 'image/jpeg' };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function scanFile(file) {
+  showScanState(`<div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
+  try {
+    const { preview, data, mediaType } = await shrinkImage(file);
+    showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" /><div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
+    const r = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: data, mediaType }),
+    });
+    const res = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(res.error || `Fehler ${r.status}`);
+    if (res.cardId === 'none' || !state.byId.has(res.cardId)) {
+      showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" />
+        <h3>Keine passende Karte erkannt</h3>
+        <p class="note">${esc(res.seen || 'Die Karte gehört vielleicht nicht zu Base Set, Jungle oder Fossil.')}</p>
+        <p class="note">Tipp: Karte gerade, formatfüllend und ohne Spiegelung fotografieren.</p>
+        <button class="scan-again" id="scan-again" type="button">Nochmal scannen</button>`);
+      return;
+    }
+    state.scan = res;
+    state.modalCard = res.cardId;
+    renderModal();
+  } catch (e) {
+    showScanState(`<h3>Scan fehlgeschlagen</h3><p class="note">${esc(e.message)}</p><button class="scan-again" id="scan-again" type="button">Nochmal versuchen</button>`);
+  }
+}
+
+$('#scan-btn').onclick = () => $('#scan-input').click();
+$('#scan-input').onchange = (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = '';
+  if (file) scanFile(file);
+};
 
 // ---------- Start ----------
 (async function init() {

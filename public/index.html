@@ -20,6 +20,11 @@
       </svg>
       <span>Trainer-Gruppe</span>
     </a>
+    <button class="scan-btn" id="scan-btn" type="button" aria-label="Karte scannen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h1.2l1.1-1.6A1.5 1.5 0 0 1 10 3.8h4a1.5 1.5 0 0 1 1.2.6L16.3 6h1.2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      <span>Scannen</span>
+    </button>
+    <input type="file" id="scan-input" accept="image/*" capture="environment" hidden />
     <nav class="nav" id="nav"></nav>
   </header>
   <main id="app" class="wrap"><p class="loading">Lade Karten …</p></main>
