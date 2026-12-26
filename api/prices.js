@@ -23,7 +23,7 @@ export default async function handler(req, res) {
   // Deutsche Preise vom täglichen CardTrader-Cronjob (falls vorhanden)
   try {
     const de = await getJSON('de-prices');
-    if (de?.prices) data = { ...data, de: de.prices, deAt: de.fetchedAt };
+    if (de?.prices) data = { ...data, de: de.prices, deAt: de.fetchedAt, ctLinks: de.links || {} };
   } catch (err) {
     console.error('de-prices:', err);
   }

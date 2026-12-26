@@ -103,6 +103,7 @@ async function loadPrices() {
   const data = await r.json();
   state.prices = data.prices || {};
   state.de = data.de || {};
+  state.ctLinks = data.ctLinks || {};
   state.deAt = data.deAt || null;
   state.pricesAt = data.fallback ? null : data.fetchedAt;
 }
@@ -609,7 +610,9 @@ function renderModal() {
              <div class="price-head">Cardmarket, alle Sprachen</div>
              <div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>`
           : '';
-        const link = c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '';
+        const ct = state.ctLinks?.[c.id];
+        const link = (c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '')
+          + (ct ? `<a class="cm-link ct-link" href="${esc(ct)}" target="_blank" rel="noopener">Auf CardTrader ansehen ↗</a>` : '');
         return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
       })()}
       <button class="close" id="close">Schließen</button>
