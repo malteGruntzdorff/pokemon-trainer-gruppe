@@ -63,7 +63,7 @@ function personValue(personId) {
   }
   return { total, unset };
 }
-const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot ab diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen, Faktor je Zustand), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
+const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot genau in diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen, Faktor je Zustand), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
 // Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
 // Preis einer Karte in einem Zustand: deutsches Angebot „ab Zustand“ (CardTrader) oder Schätzung
 // Deutscher CardTrader-Preis, wenn plausibel: höchstens 1,5 × Near-Mint-Schätzung (wenige Angebote -> Ausreißer nach oben)
@@ -76,17 +76,10 @@ function dePrice(cardId, cond) {
   if (t != null && v > t * condFactor('NM') * MAX_DE_RATIO) return null;
   return v;
 }
+// Preis in einem Zustand: deutsches Angebot genau in diesem Zustand (CardTrader), sonst Cardmarket-Schätzung
 function priceFor(cardId, cond) {
   const de = dePrice(cardId, cond);
   if (de != null) return { value: de, exact: true };
-  // Besserer Zustand ohne deutsches Angebot: vom nächstschlechteren deutschen Preis hochrechnen
-  if (state.de[cardId]) {
-    const idx = CONDITIONS.findIndex((k) => k.id === cond);
-    for (let i = idx + 1; i < CONDITIONS.length; i++) {
-      const base = dePrice(cardId, CONDITIONS[i].id);
-      if (base != null) return { value: (base * condFactor(cond)) / CONDITIONS[i].f, exact: false };
-    }
-  }
   const t = trendOf(cardId);
   return t == null ? null : { value: t * condFactor(cond), exact: false };
 }
@@ -627,7 +620,7 @@ function renderModal() {
         const cmLine = p ? `<p class="line muted">Cardmarket (alle Sprachen): Trend ${eur(p.trend)} · ab ${eur(p.low)}</p>` : '';
         const ct = state.ctLinks?.[c.id];
         const links = `<div class="links">${c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : ''}${ct ? `<a class="cm-link ct-link" href="${esc(ct)}" target="_blank" rel="noopener">CardTrader ↗</a>` : ''}</div>`;
-        const note = hasPrice ? '<p class="note">~ = geschätzt, gerade kein deutsches Angebot</p>' : '';
+        const note = hasPrice ? '<p class="note">~ = kein deutsches Angebot in diesem Zustand, geschätzt aus Cardmarket</p>' : '';
 
         return `${toggle}${chips}${mineLine}${othersLine}${cmLine}${links}${note}`;
       })()}
