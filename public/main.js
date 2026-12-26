@@ -15,6 +15,24 @@ const SET_SHORT = { base1: 'Base', base3: 'Fossil', base2: 'Jungle' };
 
 const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null, scan: null };
 PEOPLE.forEach((p) => (state.owned[p.id] = new Set()));
+state.cond = {};
+PEOPLE.forEach((p) => (state.cond[p.id] = {}));
+
+// Zustände wie auf Cardmarket; Faktor = grobe Schätzung relativ zum Trendpreis
+const CONDITIONS = [
+  { id: 'MT', label: 'Mint', f: 1.3 },
+  { id: 'NM', label: 'Near Mint', f: 1.0 },
+  { id: 'EX', label: 'Excellent', f: 0.8 },
+  { id: 'GD', label: 'Good', f: 0.6 },
+  { id: 'LP', label: 'Light Played', f: 0.45 },
+  { id: 'PL', label: 'Played', f: 0.3 },
+  { id: 'PO', label: 'Poor', f: 0.15 },
+];
+const DEFAULT_COND = 'GD'; // ohne Angabe wird mit „Good“ gerechnet
+const condOf = (personId, cardId) => state.cond[personId]?.[cardId] || null;
+const condFactor = (id) => (CONDITIONS.find((c) => c.id === id) || CONDITIONS.find((c) => c.id === DEFAULT_COND)).f;
+// Cardmarket direkt gefiltert öffnen: Deutsch (3), mindestens Good (4)
+const cmUrl = (c) => `${c.cm}?language=3&minCondition=4`;
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -34,7 +52,18 @@ function valueOf(ids) {
   return { trend, low };
 }
 const hasPrices = () => Object.keys(state.prices).length > 0;
-const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis, grob der Wert einer Karte in gutem Zustand. „ab“ = günstigstes Angebot, oft in schlechtem Zustand.';
+function personValue(personId) {
+  let total = 0, unset = 0;
+  for (const id of state.owned[personId]) {
+    const t = state.prices[id]?.trend;
+    if (!t) continue;
+    const cond = condOf(personId, id);
+    if (!cond) unset++;
+    total += t * condFactor(cond);
+  }
+  return { total, unset };
+}
+const PRICE_NOTE = 'Trend = Cardmarket-Trendpreis über alle Sprachen und Zustände. „ab“ = günstigstes Angebot. Der Wert nach Zustand ist eine Schätzung (z. B. Good ≈ 60 % vom Trend); Karten ohne Zustandsangabe zählen als Good.';
 function sortCards(list, sort) {
   if (sort === 'price-desc') return [...list].sort((a, b) => (trendOf(b.id) ?? -1) - (trendOf(a.id) ?? -1));
   if (sort === 'price-asc') return [...list].sort((a, b) => (trendOf(a.id) ?? 1e9) - (trendOf(b.id) ?? 1e9));
@@ -60,13 +89,16 @@ async function loadCollection() {
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || 'Laden fehlgeschlagen');
   PEOPLE.forEach((p) => (state.owned[p.id] = new Set(data.people[p.id] || [])));
+  PEOPLE.forEach((p) => (state.cond[p.id] = data.conditions?.[p.id] || {}));
 }
 
 async function setOwned(person, cardId, owned, { undo = true } = {}) {
   const set = state.owned[person];
   const before = set.has(cardId);
   if (before === owned) return;
+  const condBefore = condOf(person, cardId);
   owned ? set.add(cardId) : set.delete(cardId);
+  if (!owned) delete state.cond[person][cardId];
   refreshCard(cardId);
   try {
     const r = await fetch('/api/collection', {
@@ -77,6 +109,7 @@ async function setOwned(person, cardId, owned, { undo = true } = {}) {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Fehler ${r.status}`);
   } catch (e) {
     before ? set.add(cardId) : set.delete(cardId);
+    if (condBefore) state.cond[person][cardId] = condBefore;
     refreshCard(cardId);
     toast(`Nicht gespeichert: ${e.message}`, { error: true });
     return;
@@ -88,6 +121,23 @@ async function setOwned(person, cardId, owned, { undo = true } = {}) {
       action: 'Rückgängig',
       onAction: () => setOwned(person, cardId, !owned, { undo: false }),
     });
+  }
+}
+
+async function setCondition(person, cardId, condition) {
+  const before = condOf(person, cardId);
+  const apply = (v) => { if (v) state.cond[person][cardId] = v; else delete state.cond[person][cardId]; refreshCard(cardId); };
+  apply(condition);
+  try {
+    const r = await fetch('/api/collection', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ person, cardId, condition }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Fehler ${r.status}`);
+  } catch (e) {
+    apply(before);
+    toast(`Zustand nicht gespeichert: ${e.message}`, { error: true });
   }
 }
 
@@ -179,8 +229,8 @@ window.addEventListener('scroll', () => {
 // ======================================================================
 function renderHome() {
   current = null;
-  const ranked = PEOPLE.map((p) => ({ ...p, ...statsFor(p.id), value: valueOf(state.owned[p.id]) })).sort((a, b) => b.have - a.have);
-  const groupValue = PEOPLE.reduce((sum, p) => sum + valueOf(state.owned[p.id]).trend, 0);
+  const ranked = PEOPLE.map((p) => ({ ...p, ...statsFor(p.id), value: personValue(p.id) })).sort((a, b) => b.have - a.have);
+  const groupValue = ranked.reduce((sum, p) => sum + p.value.total, 0);
   const fullValue = valueOf(state.cards.map((c) => c.id)).trend;
   const anyone = state.cards.filter((c) => owners(c.id).length > 0).length;
   const all4 = state.cards.filter((c) => owners(c.id).length === PEOPLE.length).length;
@@ -199,7 +249,7 @@ function renderHome() {
             <span class="pct">${pct(p.have, p.total)} %</span>
           </div>
           <div class="bar"><i style="width:${pct(p.have, p.total)}%"></i></div>
-          ${hasPrices() ? `<div class="worth">Wert ≈ <b>${eur(p.value.trend)}</b> <span>· ab ${eur(p.value.low)}</span></div>` : ''}
+          ${hasPrices() ? `<div class="worth">Wert nach Zustand ≈ <b>${eur(p.value.total)}</b></div>` : ''}
           <div class="lines">
             ${p.perSet.map((s) => `<div><span>${s.name}</span><div class="bar"><i style="width:${pct(s.have, s.total)}%"></i></div><span>${s.have}/${s.total}</span></div>`).join('')}
           </div>
@@ -213,7 +263,7 @@ function renderHome() {
       <div class="panel stat"><b>${all4}</b><span>Karten haben alle vier</span></div>
       <div class="panel stat"><b>${holosOwned}<small style="font-size:14px;color:var(--muted)"> / ${holos.length}</small></b><span>Holos in der Gruppe</span></div>
       ${hasPrices() ? `
-      <div class="panel stat"><b>${eur(groupValue)}</b><span>Wert aller vier Sammlungen (Trend)</span></div>
+      <div class="panel stat"><b>${eur(groupValue)}</b><span>Wert aller vier Sammlungen (nach Zustand)</span></div>
       <div class="panel stat"><b>${eur(fullValue)}</b><span>Alle 228 Karten einmal komplett (Trend)</span></div>` : ''}
     </div>
     ${hasPrices() ? `<p class="note">${PRICE_NOTE}${state.pricesAt ? ` Stand: ${new Date(state.pricesAt).toLocaleDateString('de-DE')}.` : ''}</p>` : ''}
@@ -331,7 +381,7 @@ function renderHero() {
       <div class="big">${s.have}<small> / ${s.total} · ${pct(s.have, s.total)} %</small></div>
     </div>
     <div class="bar"><i style="width:${pct(s.have, s.total)}%"></i></div>
-    ${hasPrices() ? (() => { const v = valueOf(state.owned[person.id]); return `<div class="worth">Sammlungswert ≈ <b>${eur(v.trend)}</b> <span>· ab ${eur(v.low)}</span></div>`; })() : ''}
+    ${hasPrices() ? (() => { const v = personValue(person.id); return `<div class="worth">Sammlungswert nach Zustand ≈ <b>${eur(v.total)}</b>${v.unset ? ` <span>· ${v.unset} ohne Zustand (als Good gerechnet)</span>` : ''}</div>`; })() : ''}
     <div class="setstats">
       ${s.perSet.map((x) => `<div class="setstat"><span>${x.name}</span><b>${x.have}/${x.total}</b><div class="bar"><i style="width:${pct(x.have, x.total)}%"></i></div></div>`).join('')}
     </div>`;
@@ -357,6 +407,7 @@ function tileHtml(c, personId) {
   return `
     <div class="img">
       <img src="${c.img}" alt="${esc(c.nameDe)}" loading="lazy" decoding="async" width="245" height="342" />
+      <span class="cond-badge">${mine && condOf(personId, c.id) ? condOf(personId, c.id) : ''}</span>
       <button class="check" aria-pressed="${mine}" aria-label="${esc(c.nameDe)} ${mine ? 'entfernen' : 'abhaken'}"><span>✓</span></button>
     </div>
     <div class="meta">
@@ -506,7 +557,14 @@ function renderModal() {
           ? `<button class="own-toggle ${mine ? 'has' : ''}" id="own-toggle" style="--c:${pColor(me.id)}" aria-pressed="${mine}">${mine ? `✓ ${me.name} hat sie – entfernen` : `Als „hab ich“ abhaken`}</button>`
           : '';
         const others = PEOPLE.filter((p) => p.id !== me?.id);
-        return `${toggle}
+        const myCond = mine ? condOf(me.id, c.id) : null;
+        const trend = state.prices[c.id]?.trend;
+        const condPicker = mine
+          ? `<div class="owners-label">Zustand deiner Karte${trend ? ` · Wert ≈ <b>${eur(trend * condFactor(myCond))}</b>` : ''}</div>
+             <div class="conds" style="--c:${pColor(me.id)}">${CONDITIONS.map((k) => `<button class="cond ${myCond === k.id ? 'on' : ''}" data-cond="${k.id}" type="button" title="${k.label}">${k.id}</button>`).join('')}</div>
+             ${myCond ? '' : '<p class="note" style="margin:0">Noch kein Zustand gewählt – gerechnet wird mit Good.</p>'}`
+          : '';
+        return `${toggle}${condPicker}
           <div class="owners-label">${me ? 'Bei den anderen' : 'Wer hat sie?'}</div>
           <div class="owners">${others.map((p) => {
             const has = state.owned[p.id].has(c.id);
@@ -516,9 +574,12 @@ function renderModal() {
       ${(() => {
         const p = state.prices[c.id];
         const prices = p
-          ? `<div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>`
+          ? `<div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>
+             <details class="cond-table"><summary>Geschätzter Wert je Zustand</summary>
+               <div>${CONDITIONS.map((k) => `<span>${k.id} · ${k.label}</span><b>${eur(p.trend * k.f)}</b>`).join('')}</div>
+             </details>`
           : '';
-        const link = c.cm ? `<a class="cm-link" href="${c.cm}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '';
+        const link = c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗<small>Deutsch · ab Good</small></a>` : '';
         return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
       })()}
       <button class="close" id="close">Schließen</button>
@@ -531,6 +592,9 @@ function renderModal() {
   if (own && current) {
     const me = current.person.id;
     own.onclick = () => setOwned(me, c.id, !state.owned[me].has(c.id));
+    $('#modal').querySelectorAll('.cond').forEach((b) => {
+      b.onclick = () => setCondition(me, c.id, condOf(me, c.id) === b.dataset.cond ? null : b.dataset.cond);
+    });
   }
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') e.target.close(); });
@@ -554,6 +618,7 @@ function refreshCard(cardId) {
       const chk = $('.check', tile);
       chk.setAttribute('aria-pressed', mine);
       chk.setAttribute('aria-label', `${c.nameDe} ${mine ? 'entfernen' : 'abhaken'}`);
+      $('.cond-badge', tile).textContent = mine ? condOf(current.person.id, cardId) || '' : '';
       tile.querySelectorAll('.dot').forEach((d, i) => d.classList.toggle('has', state.owned[PEOPLE[i].id].has(cardId)));
     }
     renderHero();
