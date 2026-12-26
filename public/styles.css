@@ -360,3 +360,23 @@ select {
 .cond-grid b { font-size: 14px; font-variant-numeric: tabular-nums; }
 .cond-grid .est b { color: var(--muted); font-weight: 600; }
 .ct-link { background: var(--surface-2); color: var(--text); border: 1.5px solid var(--line); }
+
+/* ---------- Dialog kompakt ---------- */
+.cond-prices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.cond-prices .cond {
+  display: grid; gap: 2px; padding: 8px 4px; text-align: center; border-radius: 10px;
+  border: 1.5px solid var(--line); background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.cond-prices .cond.static { cursor: default; background: var(--surface-2); border-color: transparent; }
+.cond-prices .cond b { font-size: 12px; font-weight: 800; color: var(--muted); }
+.cond-prices .cond span { font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cond-prices .cond span.est { color: var(--muted); font-weight: 600; }
+.cond-prices .cond.on { background: var(--c); border-color: var(--c); }
+.cond-prices .cond.on b, .cond-prices .cond.on span { color: #fff; }
+.modal .line { margin: 0; font-size: 14.5px; line-height: 1.5; }
+.modal .line.muted { color: var(--muted); font-size: 13px; }
+.who { display: inline-block; padding: 1px 8px; border-radius: 99px; background: var(--c); color: #fff; font-weight: 700; font-size: 13px; margin: 1px 2px 1px 0; }
+.links { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.links .cm-link { padding: 11px 8px; font-size: 15px; }
+.links .cm-link:only-child { grid-column: 1 / -1; }
+.modal .note { margin: -4px 0 0; }

@@ -66,13 +66,14 @@ function personValue(personId) {
 const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot ab diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen, Faktor je Zustand), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
 // Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
 // Preis einer Karte in einem Zustand: deutsches Angebot „ab Zustand“ (CardTrader) oder Schätzung
-// Deutscher CardTrader-Preis, wenn plausibel: höchstens 1,5 × Schätzung (wenige Angebote -> Ausreißer nach oben)
+// Deutscher CardTrader-Preis, wenn plausibel: höchstens 1,5 × Near-Mint-Schätzung (wenige Angebote -> Ausreißer nach oben)
 const MAX_DE_RATIO = 1.5;
 function dePrice(cardId, cond) {
   const v = state.de[cardId]?.[cond];
   if (v == null) return null;
   const t = trendOf(cardId);
-  if (t != null && v > t * condFactor(cond) * MAX_DE_RATIO) return null;
+  // Ausreißer am Near-Mint-Niveau messen – ein „ab LP“-Preis darf über der LP-Schätzung liegen
+  if (t != null && v > t * condFactor('NM') * MAX_DE_RATIO) return null;
   return v;
 }
 function priceFor(cardId, cond) {
@@ -592,36 +593,43 @@ function renderModal() {
       ${(() => {
         const me = current?.person;
         const mine = me && state.owned[me.id].has(c.id);
+        const myCond = mine ? condOf(me.id, c.id) : null;
         const toggle = me
           ? `<button class="own-toggle ${mine ? 'has' : ''}" id="own-toggle" style="--c:${pColor(me.id)}" aria-pressed="${mine}">${mine ? `✓ ${me.name} hat sie – entfernen` : `Als „hab ich“ abhaken`}</button>`
           : '';
+
+        // Zustände mit Preis – auf der eigenen Seite zugleich die Zustandsauswahl
+        const hasPrice = state.prices[c.id] || state.de[c.id];
+        const chips = hasPrice
+          ? `<div class="cond-prices" style="--c:${me ? pColor(me.id) : 'var(--text)'}">${CONDITIONS.map((k) => {
+              const pf = priceFor(c.id, k.id);
+              const price = pf ? `${pf.exact ? '' : '~'}${eur(pf.value)}` : '–';
+              const inner = `<b>${k.id}</b><span class="${pf?.exact ? '' : 'est'}">${price}</span>`;
+              return mine
+                ? `<button class="cond ${myCond === k.id ? 'on' : ''}" data-cond="${k.id}" type="button" title="${k.label}">${inner}</button>`
+                : `<div class="cond static" title="${k.label}">${inner}</div>`;
+            }).join('')}</div>`
+          : '';
+        const sp = mine ? shownPrice(c.id, me.id) : null;
+        const mineLine = mine
+          ? `<p class="line">${myCond ? `Deine Karte (${myCond})` : 'Tippe auf den Zustand deiner Karte – bis dahin gilt Good'}${sp ? `: <b>${sp.exact ? '' : '~'}${eur(sp.value)}</b>` : ''}</p>`
+          : hasPrice ? '<p class="line muted">Preise je Zustand, deutsch</p>' : '';
+
+        // Bei den anderen – eine Zeile
         const others = PEOPLE.filter((p) => p.id !== me?.id);
-        const myCond = mine ? condOf(me.id, c.id) : null;
-        const trend = state.prices[c.id]?.trend;
-        const condPicker = mine
-          ? `<div class="owners-label">Zustand deiner Karte${(() => { const sp = shownPrice(c.id, me.id); return sp ? ` · Wert <b>${sp.exact ? '' : '~'}${eur(sp.value)}</b>` : ''; })()}</div>
-             <div class="conds" style="--c:${pColor(me.id)}">${CONDITIONS.map((k) => `<button class="cond ${myCond === k.id ? 'on' : ''}" data-cond="${k.id}" type="button" title="${k.label}">${k.id}</button>`).join('')}</div>
-             ${myCond ? '' : '<p class="note" style="margin:0">Noch kein Zustand gewählt – gerechnet wird mit Good.</p>'}`
-          : '';
-        return `${toggle}${condPicker}
-          <div class="owners-label">${me ? 'Bei den anderen' : 'Wer hat sie?'}</div>
-          <div class="owners">${others.map((p) => {
-            const has = state.owned[p.id].has(c.id);
-            return `<div class="owner ${has ? 'has' : ''}" style="--c:${pColor(p.id)}"><span>${p.name}</span><span>${has ? `✓ ${condOf(p.id, c.id) || 'hat sie'}` : 'fehlt'}</span></div>`;
-          }).join('')}</div>`;
-      })()}
-      ${(() => {
+        const have = others.filter((p) => state.owned[p.id].has(c.id));
+        const miss = others.filter((p) => !state.owned[p.id].has(c.id));
+        const tag = (p) => `<span class="who" style="--c:${pColor(p.id)}">${p.name}${condOf(p.id, c.id) ? ` ${condOf(p.id, c.id)}` : ''}</span>`;
+        const othersLine = `<p class="line">${have.length ? `Haben sie: ${have.map(tag).join(' ')}` : ''}${have.length && miss.length ? '<br>' : ''}${miss.length ? `Fehlt noch: ${miss.map((p) => p.name).join(', ')}` : ''}</p>`;
+
+        // Cardmarket kompakt + Links nebeneinander
         const p = state.prices[c.id];
-        const prices = p
-          ? `<div class="price-head">Deutsch, ab Zustand${state.de[c.id] ? ` · ${state.de[c.id].n} Angebote` : ' · kein deutsches Angebot'}</div>
-             <div class="cond-grid">${CONDITIONS.map((k) => { const pf = priceFor(c.id, k.id); return `<div class="${pf?.exact ? '' : 'est'}"><span>${k.id}</span><b>${pf ? (pf.exact ? '' : '~') + eur(pf.value) : '–'}</b></div>`; }).join('')}</div>
-             <div class="price-head">Cardmarket, alle Sprachen</div>
-             <div class="prices"><div><span>ab</span><b>${eur(p.low)}</b></div><div><span>Trend</span><b>${eur(p.trend)}</b></div><div><span>Ø 30 Tage</span><b>${eur(p.avg)}</b></div></div>`
-          : '';
+        const cmLine = p ? `<p class="line muted">Cardmarket (alle Sprachen): Trend ${eur(p.trend)} · ab ${eur(p.low)}</p>` : '';
         const ct = state.ctLinks?.[c.id];
-        const link = (c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '')
-          + (ct ? `<a class="cm-link ct-link" href="${esc(ct)}" target="_blank" rel="noopener">Auf CardTrader ansehen ↗</a>` : '');
-        return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
+        const links = `<div class="links">${c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : ''}${ct ? `<a class="cm-link ct-link" href="${esc(ct)}" target="_blank" rel="noopener">CardTrader ↗</a>` : ''}</div>`;
+        const note = hasPrice ? '<p class="note">~ = geschätzt, gerade kein deutsches Angebot</p>' : '';
+
+        return `${toggle}${chips}${mineLine}${othersLine}${cmLine}${links}${note}`;
       })()}
       <button class="close" id="close">Schließen</button>
     </div>`;
@@ -633,7 +641,7 @@ function renderModal() {
   if (own && current) {
     const me = current.person.id;
     own.onclick = () => setOwned(me, c.id, !state.owned[me].has(c.id));
-    $('#modal').querySelectorAll('.cond').forEach((b) => {
+    $('#modal').querySelectorAll('button.cond[data-cond]').forEach((b) => {
       b.onclick = () => setCondition(me, c.id, condOf(me, c.id) === b.dataset.cond ? null : b.dataset.cond);
     });
   }
