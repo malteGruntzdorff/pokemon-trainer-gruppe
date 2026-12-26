@@ -76,12 +76,23 @@ function dePrice(cardId, cond) {
   if (t != null && v > t * condFactor('NM') * MAX_DE_RATIO) return null;
   return v;
 }
-// Preis in einem Zustand: deutsches Angebot genau in diesem Zustand (CardTrader), sonst Cardmarket-Schätzung
+// Preis in einem Zustand: deutsches Angebot genau in diesem Zustand (CardTrader), sonst die
+// niedrigste von mehreren Schätzungen (vorsichtig, weil der Cardmarket-Trend bei billigen Karten
+// durch 1st Edition, andere Sprachen und Grading nach oben verzerrt ist).
 function priceFor(cardId, cond) {
   const de = dePrice(cardId, cond);
   if (de != null) return { value: de, exact: true };
-  const t = trendOf(cardId);
-  return t == null ? null : { value: t * condFactor(cond), exact: false };
+  const f = condFactor(cond);
+  const p = state.prices[cardId] || {};
+  const guesses = [];
+  if (p.trend) guesses.push(p.trend * f);
+  if (p.avg) guesses.push(p.avg * f);
+  // Deutsche Angebote in anderen Zuständen, über die Zustandsfaktoren umgerechnet
+  for (const k of CONDITIONS) {
+    const v = k.id !== cond ? dePrice(cardId, k.id) : null;
+    if (v != null) guesses.push((v * f) / k.f);
+  }
+  return guesses.length ? { value: Math.min(...guesses), exact: false } : null;
 }
 function shownPrice(cardId, personId) {
   const own = personId && state.owned[personId].has(cardId) ? condOf(personId, cardId) : null;
