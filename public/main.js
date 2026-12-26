@@ -614,12 +614,12 @@ async function shrinkImage(file) {
       i.onerror = () => reject(new Error('Bild konnte nicht gelesen werden'));
       i.src = url;
     });
-    const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
     // Kleine Version für die Erkennung ohne KI-Dienst
     const small = document.createElement('canvas');
     const s2 = Math.min(1, 400 / Math.max(canvas.width, canvas.height));
@@ -634,64 +634,100 @@ async function shrinkImage(file) {
   }
 }
 
+// Ablauf: Handy-Vergleich zeigt sofort Vorschläge, Gemini markiert im Hintergrund den KI-Treffer
+const GEMINI_MAX_MS = 6000;
+let scanSeq = 0;
+
 async function scanFile(file) {
+  const seq = ++scanSeq;
   showScanState(`<div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
   try {
     const { preview, data, mediaType, pixels } = await shrinkImage(file);
-    showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" /><div class="spinner" aria-hidden="true"></div><p class="scan-wait">Karte wird erkannt …</p>`);
-    const r = await fetch('/api/scan', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: data, mediaType }),
-    });
-    const res = await r.json().catch(() => ({}));
-    if (!r.ok && !res.fallback) throw new Error(res.error || `Fehler ${r.status}`);
-    if (res.fallback) return localScan(preview, pixels, res.reason);
-    if (res.cardId === 'none' || !state.byId.has(res.cardId)) {
-      showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" />
-        <h3>Keine passende Karte erkannt</h3>
-        <p class="note">${esc(res.seen || 'Die Karte gehört vielleicht nicht zu Base Set, Jungle oder Fossil.')}</p>
-        <p class="note">Tipp: Karte gerade, formatfüllend und ohne Spiegelung fotografieren.</p>
-        <button class="scan-again" id="scan-again" type="button">Nochmal scannen</button>`);
-      return;
-    }
-    state.scan = res;
-    state.modalCard = res.cardId;
-    renderModal();
+    const { localMatch } = await import('/match.js');
+    const local = await localMatch(pixels);
+    if (seq !== scanSeq) return;
+    showPicks(preview, local);
+    askGemini(seq, data, mediaType);
   } catch (e) {
     showScanState(`<h3>Scan fehlgeschlagen</h3><p class="note">${esc(e.message)}</p><button class="scan-again" id="scan-again" type="button">Nochmal versuchen</button>`);
   }
 }
 
-// Fallback: Erkennung direkt auf dem Handy, Auswahl aus den 3 ähnlichsten Karten
-const FALLBACK_REASON = {
-  quota: 'Das kostenlose Gemini-Kontingent ist für heute aufgebraucht.',
-  'own-limit': 'Das Scan-Limit für heute ist erreicht.',
-  'not-configured': 'Die KI-Erkennung ist nicht eingerichtet.',
-  error: 'Die KI-Erkennung ist gerade nicht erreichbar.',
-};
-async function localScan(preview, pixels, reason) {
-  const { localMatch } = await import('/match.js');
-  const { cardFound, top } = await localMatch(pixels);
-  const options = top
-    .map(({ id }) => state.byId.get(id))
-    .map((c) => `<button class="pick" data-id="${c.id}" type="button">
-        <img src="${c.img}" alt="" />
-        <span><b>${esc(c.nameDe)}</b><small>${SET_SHORT[c.set]} #${c.num}</small></span>
-      </button>`)
-    .join('');
-  showScanState(`<img class="scan-preview" src="${preview}" alt="Dein Foto" />
-    <h3>Welche Karte ist es?</h3>
-    <p class="note">${FALLBACK_REASON[reason] || FALLBACK_REASON.error} Deshalb wurde direkt auf dem Handy verglichen.${cardFound ? '' : ' Der Kartenrand war schwer zu erkennen – fotografiere die Karte möglichst formatfüllend.'}</p>
-    <div class="picks">${options}</div>
-    <button class="scan-again" id="scan-again" type="button">Keine davon – nochmal scannen</button>`);
-  $('#modal').querySelectorAll('.pick').forEach((b) => {
-    b.onclick = () => {
-      state.scan = { cardId: b.dataset.id, confidence: 'low', seen: 'Ohne KI auf dem Handy verglichen – bitte prüfen.' };
-      state.modalCard = b.dataset.id;
-      renderModal();
+async function askGemini(seq, data, mediaType) {
+  const status = () => (seq === scanSeq ? $('#ai-status') : null);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), GEMINI_MAX_MS);
+  let res = null;
+  try {
+    const r = await fetch('/api/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: data, mediaType }),
+      signal: ctrl.signal,
+    });
+    res = await r.json().catch(() => null);
+  } catch {
+    res = null;
+  } finally {
+    clearTimeout(timer);
+  }
+  const el = status();
+  if (!el) return; // Auswahl schon geschlossen oder neuer Scan
+  if (!res || res.fallback || !state.byId.has(res.cardId)) {
+    el.textContent = res?.fallback && res.reason === 'quota' ? 'KI-Kontingent für heute aufgebraucht.' : '';
+    el.classList.add('done');
+    return;
+  }
+  // KI-Treffer markieren bzw. oben ergänzen
+  const picks = $('#modal .picks');
+  let btn = picks.querySelector(`.pick[data-id="${res.cardId}"]`);
+  if (!btn) {
+    picks.insertAdjacentHTML('afterbegin', pickHtml(state.byId.get(res.cardId)));
+    btn = picks.querySelector(`.pick[data-id="${res.cardId}"]`);
+    bindPick(btn);
+  } else {
+    picks.prepend(btn);
+  }
+  picks.querySelectorAll('.pick').forEach((b) => b.classList.remove('best'));
+  btn.classList.add('best', 'ai');
+  btn.dataset.conf = res.confidence;
+  btn.dataset.seen = res.seen || '';
+  el.textContent = 'KI-Treffer markiert ✓';
+  el.classList.add('done');
+}
+
+function pickHtml(c) {
+  return `<button class="pick" data-id="${c.id}" type="button">
+      <img src="${c.img}" alt="" />
+      <span><b>${esc(c.nameDe)}</b><small>${SET_SHORT[c.set]} #${c.num}</small></span>
+      <em class="ai-badge">KI-Treffer</em>
+    </button>`;
+}
+
+function bindPick(b) {
+  b.onclick = () => {
+    const ai = b.classList.contains('ai');
+    state.scan = {
+      cardId: b.dataset.id,
+      confidence: ai ? b.dataset.conf || 'medium' : 'low',
+      seen: ai ? b.dataset.seen : 'Auf dem Handy verglichen – bitte prüfen.',
     };
-  });
+    state.modalCard = b.dataset.id;
+    renderModal();
+  };
+}
+
+function showPicks(preview, { cardFound, top }) {
+  const options = top.map(({ id }) => pickHtml(state.byId.get(id))).join('');
+  showScanState(`<img class="scan-preview small" src="${preview}" alt="Dein Foto" />
+    <h3>Welche Karte ist es?</h3>
+    ${cardFound ? '' : '<p class="note">Kartenrand schwer zu erkennen – am besten formatfüllend fotografieren.</p>'}
+    <div class="picks">${options}</div>
+    <p class="ai-status" id="ai-status"><span class="dot-pulse"></span> KI prüft …</p>
+    <button class="scan-again" id="scan-again" type="button">Keine davon – nochmal scannen</button>`);
+  const first = $('#modal .pick');
+  if (first) first.classList.add('best');
+  $('#modal').querySelectorAll('.pick').forEach(bindPick);
 }
 
 $('#scan-btn').onclick = () => $('#scan-input').click();

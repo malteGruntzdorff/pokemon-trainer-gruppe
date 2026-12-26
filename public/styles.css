@@ -327,3 +327,12 @@ select {
 .pick img { width: 52px !important; aspect-ratio: 245/342 !important; border-radius: 4px; margin: 0 !important; object-fit: cover; }
 .pick b { display: block; }
 .pick small { color: var(--muted); }
+.pick { position: relative; }
+.pick.best { border-color: var(--ok); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 35%, transparent); }
+.ai-badge { display: none; margin-left: auto; font-style: normal; font-size: 12px; font-weight: 800; color: #fff; background: var(--ok); padding: 3px 8px; border-radius: 99px; }
+.pick.ai .ai-badge { display: inline-block; }
+.ai-status { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; min-height: 18px; }
+.ai-status.done .dot-pulse { display: none; }
+.dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+.scan-preview.small { width: min(100%, 120px) !important; }

@@ -9,8 +9,9 @@ import { rateLimit } from '../lib/store.js';
 
 const MAX_IMAGE_BYTES = 3_000_000; // Base64-Länge; das Frontend verkleinert vorher auf ~1280 px
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-// Erst das konfigurierte/stabile Modell, dann der „latest“-Alias als Ausweichmodell
-const MODELS = [process.env.GEMINI_MODEL || 'gemini-3.8-flash', 'gemini-flash-latest'];
+// Schnellstes Modell zuerst; das Handy wartet höchstens ~2,5 s und nutzt sonst seine eigene Erkennung
+const MODELS = [process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+const DEADLINE_MS = 4000;
 
 const SCHEMA = {
   type: 'object',
@@ -36,7 +37,8 @@ Rules:
 - seen: one short German sentence with what you can read on the card (name, number, language, edition).
 Respond only with JSON matching the schema.`;
 
-const fallback = (res, reason) => res.status(200).json({ fallback: true, reason });
+const fallback = (res, reason, detail) =>
+  res.status(200).json({ fallback: true, reason, detail: detail ? String(detail).slice(0, 300) : undefined });
 
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -64,8 +66,14 @@ export default async function handler(req, res) {
   ]);
   if (!perIp || !total) return fallback(res, 'own-limit');
 
-  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  // Keine automatischen Wiederholungen (Standard: 5 Versuche mit bis zu 60 s Pause) und hartes Zeitlimit
+  const started = Date.now();
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: { timeout: DEADLINE_MS, retryOptions: { attempts: 1 } },
+  });
   for (const model of MODELS) {
+    if (Date.now() - started > DEADLINE_MS - 1000) return fallback(res, 'slow');
     try {
       const response = await ai.models.generateContent({
         model,
@@ -86,11 +94,11 @@ export default async function handler(req, res) {
       if (!CARD_IDS.includes(result.cardId) && result.cardId !== 'none') throw new Error('Unbekannte Karten-ID');
       return res.status(200).json({ cardId: result.cardId, confidence: result.confidence || 'low', seen: result.seen || '', source: 'gemini' });
     } catch (err) {
-      console.error(`Gemini (${model}):`, err?.status, err?.message);
+      console.error(`Gemini (${model}) nach ${Date.now() - started} ms:`, err?.status, err?.message);
       // Modell unbekannt/nicht verfügbar -> nächstes Modell probieren
       if (err instanceof ApiError && (err.status === 404 || err.status === 400) && model !== MODELS.at(-1)) continue;
-      if (err instanceof ApiError && err.status === 429) return fallback(res, 'quota');
-      return fallback(res, 'error');
+      if (err instanceof ApiError && err.status === 429) return fallback(res, 'quota', err.message);
+      return fallback(res, 'error', `${err?.status ?? ''} ${err?.message ?? ''}`.trim());
     }
   }
   return fallback(res, 'error');
