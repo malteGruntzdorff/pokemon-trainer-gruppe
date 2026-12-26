@@ -66,15 +66,23 @@ function personValue(personId) {
 const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot ab diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen, Faktor je Zustand), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
 // Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
 // Preis einer Karte in einem Zustand: deutsches Angebot „ab Zustand“ (CardTrader) oder Schätzung
+// Deutscher CardTrader-Preis, wenn plausibel: höchstens 1,5 × Schätzung (wenige Angebote -> Ausreißer nach oben)
+const MAX_DE_RATIO = 1.5;
+function dePrice(cardId, cond) {
+  const v = state.de[cardId]?.[cond];
+  if (v == null) return null;
+  const t = trendOf(cardId);
+  if (t != null && v > t * condFactor(cond) * MAX_DE_RATIO) return null;
+  return v;
+}
 function priceFor(cardId, cond) {
-  const deCard = state.de[cardId];
-  const de = deCard?.[cond];
+  const de = dePrice(cardId, cond);
   if (de != null) return { value: de, exact: true };
   // Besserer Zustand ohne deutsches Angebot: vom nächstschlechteren deutschen Preis hochrechnen
-  if (deCard) {
+  if (state.de[cardId]) {
     const idx = CONDITIONS.findIndex((k) => k.id === cond);
     for (let i = idx + 1; i < CONDITIONS.length; i++) {
-      const base = deCard[CONDITIONS[i].id];
+      const base = dePrice(cardId, CONDITIONS[i].id);
       if (base != null) return { value: (base * condFactor(cond)) / CONDITIONS[i].f, exact: false };
     }
   }

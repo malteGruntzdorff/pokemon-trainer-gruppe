@@ -3,7 +3,7 @@ import snapshot from '../lib/prices-snapshot.js';
 import { getJSON } from '../lib/store.js';
 
 // Live-Preise von TCGdex (Quelle: Cardmarket). Vercels CDN speichert die Antwort
-// 6 Stunden zwischen und liefert danach bis zu 1 Tag die alte Version, während neu geladen wird.
+// 1 Stunde zwischen und liefert danach bis zu 1 Tag die alte Version, während neu geladen wird.
 export default async function handler(req, res) {
   let data;
   try {
@@ -28,6 +28,6 @@ export default async function handler(req, res) {
     console.error('de-prices:', err);
   }
 
-  res.setHeader('Cache-Control', data.fallback ? 'public, s-maxage=600' : 'public, s-maxage=21600, stale-while-revalidate=86400');
+  res.setHeader('Cache-Control', data.fallback ? 'public, s-maxage=600' : 'public, s-maxage=3600, stale-while-revalidate=86400');
   return res.status(200).json(data);
 }
