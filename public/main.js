@@ -592,7 +592,7 @@ function renderModal() {
                <div>${CONDITIONS.map((k) => `<span>${k.id} · ${k.label}</span><b>${eur(p.trend * k.f)}</b>`).join('')}</div>
              </details>`
           : '';
-        const link = c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗<small>Deutsch · ab Good</small></a>` : '';
+        const link = c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Auf Cardmarket ansehen ↗</a>` : '';
         return prices + link + (p ? `<p class="note">${PRICE_NOTE}</p>` : '');
       })()}
       <button class="close" id="close">Schließen</button>
