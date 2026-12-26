@@ -11,7 +11,7 @@ const MAX_IMAGE_BYTES = 3_000_000; // Base64-Länge; das Frontend verkleinert vo
 const TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 // Schnellstes Modell zuerst; das Handy wartet höchstens ~2,5 s und nutzt sonst seine eigene Erkennung
 const MODELS = [process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
-const DEADLINE_MS = 4000;
+const DEADLINE_MS = 5000; // eigenes Limit; Googles Mindest-Timeout pro Anfrage ist 10 s
 
 const SCHEMA = {
   type: 'object',
@@ -70,12 +70,12 @@ export default async function handler(req, res) {
   const started = Date.now();
   const ai = new GoogleGenAI({
     apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: { timeout: DEADLINE_MS, retryOptions: { attempts: 1 } },
+    httpOptions: { timeout: 10000, retryOptions: { attempts: 1 } },
   });
   for (const model of MODELS) {
     if (Date.now() - started > DEADLINE_MS - 1000) return fallback(res, 'slow');
     try {
-      const response = await ai.models.generateContent({
+      const call = ai.models.generateContent({
         model,
         contents: [
           {
@@ -90,6 +90,12 @@ export default async function handler(req, res) {
           temperature: 0,
         },
       });
+      const left = DEADLINE_MS - (Date.now() - started);
+      const response = await Promise.race([
+        call,
+        new Promise((resolve) => setTimeout(() => resolve(null), Math.max(0, left))),
+      ]);
+      if (!response) return fallback(res, 'slow');
       const result = JSON.parse(response.text || '{}');
       if (!CARD_IDS.includes(result.cardId) && result.cardId !== 'none') throw new Error('Unbekannte Karten-ID');
       return res.status(200).json({ cardId: result.cardId, confidence: result.confidence || 'low', seen: result.seen || '', source: 'gemini' });
