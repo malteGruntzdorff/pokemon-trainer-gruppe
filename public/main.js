@@ -12,7 +12,7 @@ const TYPE_DE = {
   Grass: 'Pflanze', Fire: 'Feuer', Water: 'Wasser', Lightning: 'Elektro', Psychic: 'Psycho',
   Fighting: 'Kampf', Colorless: 'Farblos', Trainer: 'Trainer', Energy: 'Energie',
 };
-const RARITY_DE = { 'Rare Holo': 'Holo', Rare: 'Selten', Uncommon: 'Nicht so häufig', Common: 'Häufig', '': 'Ohne' };
+const RARITY_DE = { 'Rare Holo': 'Holo', Rare: 'Selten', Uncommon: 'Ungewöhnlich', Common: 'Häufig', '': 'Ohne' };
 const SET_SHORT = { base1: 'Base', base3: 'Fossil', base2: 'Jungle' };
 
 const state = { sets: [], cards: [], byId: new Map(), owned: {}, modalCard: null, prices: {}, pricesAt: null, scan: null, de: {}, deAt: null };
@@ -67,37 +67,29 @@ function personValue(personId) {
   }
   return { total, unset };
 }
-const PRICE_NOTE = 'Preise je Zustand = günstigstes deutsches Angebot genau in diesem Zustand (CardTrader, täglich aktualisiert, ohne 1st Edition). Mit „~“ markiert = Schätzung aus dem Cardmarket-Trend (alle Sprachen, Faktor je Zustand), weil es gerade kein deutsches Angebot gibt. Karten ohne Zustandsangabe zählen als Good.';
-// Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst Schätzung für Good
-// Preis einer Karte in einem Zustand: deutsches Angebot „ab Zustand“ (CardTrader) oder Schätzung
-// Deutscher CardTrader-Preis, wenn plausibel: höchstens 1,5 × Near-Mint-Schätzung (wenige Angebote -> Ausreißer nach oben)
-const MAX_DE_RATIO = 1.5;
-function dePrice(cardId, cond) {
-  const v = state.de[cardId]?.[cond];
-  if (v == null) return null;
-  const t = trendOf(cardId);
-  // Ausreißer am Near-Mint-Niveau messen – ein „ab LP“-Preis darf über der LP-Schätzung liegen
-  if (t != null && v > t * condFactor('NM') * MAX_DE_RATIO) return null;
-  return v;
-}
-// Preis in einem Zustand: deutsches Angebot genau in diesem Zustand (CardTrader), sonst die
-// niedrigste von mehreren Schätzungen (vorsichtig, weil der Cardmarket-Trend bei billigen Karten
-// durch 1st Edition, andere Sprachen und Grading nach oben verzerrt ist).
+const PRICE_NOTE = 'Preise je Zustand = günstigster Wert aus deutschen CardTrader-Angeboten (täglich aktualisiert, ohne 1st Edition) und Cardmarket (Trend bzw. 30-Tage-Schnitt, alle Sprachen, umgerechnet auf den Zustand). Mit „~“ markiert = Schätzung, sonst echtes deutsches Angebot. Karten ohne Zustandsangabe zählen als Good.';
+// Preis einer Karte in einem Zustand = günstigster plausibler Wert aus:
+//  - deutschem CardTrader-Angebot genau in diesem Zustand
+//  - Cardmarket-Trend und 30-Tage-Schnitt × Zustandsfaktor
+//  - ohne eigenes Angebot: deutschen Angeboten anderer Zustände, umgerechnet
+// Ein einzelnes CardTrader-Angebot ist nur ein Wunschpreis und darf den Preis deshalb nie über
+// die Cardmarket-Schätzung heben. Schlechtere Zustände kosten nie mehr als bessere.
 function priceFor(cardId, cond) {
-  const de = dePrice(cardId, cond);
-  if (de != null) return { value: de, exact: true };
-  const f = condFactor(cond);
+  const de = state.de[cardId] || {};
   const p = state.prices[cardId] || {};
-  const guesses = [];
-  if (p.trend) guesses.push(p.trend * f);
-  if (p.avg) guesses.push(p.avg * f);
-  // Deutsche Angebote in anderen Zuständen, über die Zustandsfaktoren umgerechnet
+  let best = null;
   for (const k of CONDITIONS) {
-    const v = k.id !== cond ? dePrice(cardId, k.id) : null;
-    if (v != null) guesses.push((v * f) / k.f);
+    const guesses = [p.trend, p.avg].filter(Boolean).map((v) => v * k.f);
+    if (de[k.id] == null) for (const o of CONDITIONS) if (de[o.id] != null) guesses.push((de[o.id] * k.f) / o.f);
+    const guess = guesses.length ? Math.min(...guesses) : Infinity;
+    const offer = de[k.id] ?? Infinity;
+    const value = Math.min(guess, offer, best?.value ?? Infinity);
+    best = value < Infinity ? { value, exact: value === offer } : null;
+    if (k.id === cond) return best;
   }
-  return guesses.length ? { value: Math.min(...guesses), exact: false } : null;
+  return null;
 }
+// Angezeigter Preis: eigene Karte nach ihrem Zustand, sonst für Good
 function shownPrice(cardId, personId) {
   const own = personId && state.owned[personId].has(cardId) ? condOf(personId, cardId) : null;
   const cond = own || DEFAULT_COND;
@@ -609,7 +601,6 @@ function renderModal() {
     <button class="modal-x" id="modal-x" aria-label="Schließen">✕</button>
     <div class="modal-body">
       ${card3dHtml(c, 'wischen zum Drehen, tippen für Großansicht')}
-      <p class="c3d-hint">Wischen zum Drehen · Tippen für groß</p>
       ${scanBannerHtml(c)}
       <div>
         <h3>${esc(c.nameDe)} <small style="color:var(--muted);font-weight:600">· ${esc(c.name)}</small></h3>
@@ -652,7 +643,7 @@ function renderModal() {
         const cmLine = p ? `<p class="line muted">Cardmarket (alle Sprachen): Trend ${eur(p.trend)} · ab ${eur(p.low)}</p>` : '';
         const ct = state.ctLinks?.[c.id];
         const links = `<div class="links">${c.cm ? `<a class="cm-link" href="${cmUrl(c)}" target="_blank" rel="noopener">Cardmarket ↗</a>` : ''}${ct ? `<a class="cm-link ct-link" href="${esc(ctUrl(ct))}" target="_blank" rel="noopener">CardTrader ↗</a>` : ''}</div>`;
-        const note = hasPrice ? '<p class="note">~ = kein deutsches Angebot in diesem Zustand, geschätzt aus Cardmarket</p>' : '';
+        const note = hasPrice ? '<p class="note">~ = geschätzt, sonst echtes deutsches Angebot</p>' : '';
 
         return `${toggle}${chips}${mineLine}${othersLine}${cmLine}${links}${note}`;
       })()}

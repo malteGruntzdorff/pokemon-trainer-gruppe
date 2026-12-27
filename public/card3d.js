@@ -187,8 +187,7 @@ function showViewer(c, cls, body) {
 export function openViewer(c) {
   const card = showViewer(c, '', `
     <button class="modal-x" data-close aria-label="Schließen">✕</button>
-    <div class="viewer-stage">${card3dHtml(c, 'wischen zum Drehen, tippen zum Umdrehen')}</div>
-    <p class="viewer-hint">Wischen zum Drehen · Tippen zum Umdrehen</p>`);
+    <div class="viewer-stage">${card3dHtml(c, 'wischen zum Drehen, tippen zum Umdrehen')}</div>`);
   viewer.onclick = (e) => { if (!e.target.closest('.c3d')) closeViewer(); };
   card.wobble();
 }

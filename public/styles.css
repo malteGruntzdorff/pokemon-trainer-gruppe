@@ -423,7 +423,6 @@ select {
   background-size: 100% 100%, 250% 250%;
   background-position: 0 0, var(--gx, 50%) var(--gy, 35%);
 }
-.modal .c3d-hint { margin: -10px 0 0; text-align: center; font-size: 12.5px; color: var(--muted); }
 @media (max-width: 560px) { .modal .c3d { width: min(100%, 220px); } }
 
 /* ---------- Großansicht & neue Karte ---------- */
@@ -436,7 +435,6 @@ select {
 .viewer .modal-x { top: calc(12px + env(safe-area-inset-top)); right: 12px; }
 .viewer-stage { position: relative; z-index: 1; width: min(78vw, 400px, calc(62dvh * 245 / 342)); }
 .viewer .c3d { width: 100%; margin: 0; touch-action: none; }
-.viewer-hint { margin: 0; font-size: 14px; color: rgb(255 255 255 / .7); }
 .reveal-rays {
   position: absolute; left: 50%; top: 42%; width: 200vmax; height: 200vmax; margin: -100vmax 0 0 -100vmax; opacity: 0;
   background: repeating-conic-gradient(color-mix(in srgb, var(--glow) 45%, transparent) 0 7deg, transparent 13deg 20deg);
