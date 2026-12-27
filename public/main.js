@@ -1,4 +1,6 @@
 // Trainer-Gruppe – Sammel-Tracker für Base Set, Jungle & Fossil
+import { card3dHtml, mount3d, openViewer, closeViewer, revealCard, celebrateTile } from '/card3d.js';
+
 const PEOPLE = [
   { id: 'malte', name: 'Malte' },
   { id: 'basti', name: 'Basti' },
@@ -146,6 +148,7 @@ async function setOwned(person, cardId, owned, { undo = true } = {}) {
   owned ? set.add(cardId) : set.delete(cardId);
   if (!owned) delete state.cond[person][cardId];
   refreshCard(cardId);
+  const shown = owned && undo ? celebrate(person, cardId) : null;
   try {
     const r = await fetch('/api/collection', {
       method: 'POST',
@@ -157,9 +160,11 @@ async function setOwned(person, cardId, owned, { undo = true } = {}) {
     before ? set.add(cardId) : set.delete(cardId);
     if (condBefore) state.cond[person][cardId] = condBefore;
     refreshCard(cardId);
+    if (shown) closeViewer();
     toast(`Nicht gespeichert: ${e.message}`, { error: true });
     return;
   }
+  await shown; // Hinweis mit „Rückgängig“ erst nach der Enthüllung zeigen
   if (undo) {
     const c = state.byId.get(cardId);
     const who = PEOPLE.find((p) => p.id === person).name;
@@ -168,6 +173,17 @@ async function setOwned(person, cardId, owned, { undo = true } = {}) {
       onAction: () => setOwned(person, cardId, !owned, { undo: false }),
     });
   }
+}
+
+// Neue Karte feiern: groß aus dem Detail-Dialog, sonst kurz direkt im Raster (blockiert schnelles Abhaken nicht)
+function celebrate(person, cardId) {
+  const c = state.byId.get(cardId);
+  if (state.modalCard !== cardId) {
+    celebrateTile(document.querySelector(`.card[data-card="${cardId}"]`), c);
+    return null;
+  }
+  const s = statsFor(person).perSet.find((x) => x.id === c.set);
+  return revealCard(c, `${s.name} · ${s.have} von ${s.total} gesammelt`);
 }
 
 async function setCondition(person, cardId, condition) {
@@ -582,7 +598,9 @@ function openModal(cardId) {
   const m = $('#modal');
   // Fokus vorher lösen, sonst springt er beim Schließen auf die Karte zurück (Rahmen)
   if (!m.open) { document.activeElement?.blur(); m.showModal(); }
+  modal3d?.wobble();
 }
+let modal3d = null;
 function renderModal() {
   const c = state.byId.get(state.modalCard);
   if (!c) return;
@@ -590,7 +608,8 @@ function renderModal() {
   $('#modal').innerHTML = `
     <button class="modal-x" id="modal-x" aria-label="Schließen">✕</button>
     <div class="modal-body">
-      <img src="${c.imgL}" alt="${esc(c.nameDe)}" />
+      ${card3dHtml(c, 'wischen zum Drehen, tippen für Großansicht')}
+      <p class="c3d-hint">Wischen zum Drehen · Tippen für groß</p>
       ${scanBannerHtml(c)}
       <div>
         <h3>${esc(c.nameDe)} <small style="color:var(--muted);font-weight:600">· ${esc(c.name)}</small></h3>
@@ -639,6 +658,7 @@ function renderModal() {
       })()}
       <button class="close" id="close">Schließen</button>
     </div>`;
+  modal3d = mount3d($('#modal .c3d'), { onTap: () => openViewer(c) });
   $('#close').onclick = () => $('#modal').close();
   $('#modal-x').onclick = () => $('#modal').close();
   const again = $('#scan-again');
